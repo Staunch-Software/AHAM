@@ -2,9 +2,11 @@ import { Redirect, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { useCallback, useEffect, useState } from 'react'
 import { Image, Linking, ScrollView, StyleSheet, View } from 'react-native'
-import { Banner, Button, Card, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
-import { api } from '@/lib/api'
+import { Banner, Button, Card, Chip, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
+import { api, serverUrl } from '@/lib/api'
+import { CameraDenied } from '@/lib/photos'
 import { getEntry, type LocalEntry, type LocalPhoto, photosOf } from '@/lib/db'
+import { type AttachedDoc, captureDocumentPhoto, DOC_CATEGORIES, listDocuments, uploadDocument } from '@/lib/documents'
 import { categoryLabel } from '@/lib/rules'
 import { useSession } from '@/lib/session'
 import { runSync, useSyncStatus } from '@/lib/sync'
@@ -43,6 +45,38 @@ export default function EntryScreen() {
   useEffect(() => {
     if (serverId) api<ServerDetail>('GET', `/entries/${serverId}`).then(setServer).catch(() => {})
   }, [serverId])
+
+  // Attached documents (KYC, income proof, property docs): same feature the Branch Manager has on the web dashboard.
+  const [docs, setDocs] = useState<AttachedDoc[]>([])
+  const [docCategory, setDocCategory] = useState(DOC_CATEGORIES[0]!.value)
+  const [docBusy, setDocBusy] = useState(false)
+  const [docError, setDocError] = useState<string | null>(null)
+  const [docBase, setDocBase] = useState('')
+
+  const loadDocs = useCallback(() => {
+    if (!serverId) return
+    listDocuments(serverId).then(setDocs).catch(() => {})
+  }, [serverId])
+
+  useEffect(() => { loadDocs() }, [loadDocs])
+  useEffect(() => { serverUrl().then(setDocBase) }, [])
+
+  const attachDocument = async () => {
+    if (!serverId) return
+    setDocError(null)
+    setDocBusy(true)
+    try {
+      const photo = await captureDocumentPhoto()
+      if (!photo) return
+      const category = DOC_CATEGORIES.find((c) => c.value === docCategory)!
+      await uploadDocument(serverId, photo, { category: category.value, sub_type: category.subTypes[0] })
+      loadDocs()
+    } catch (e) {
+      setDocError(e instanceof CameraDenied ? e.message : (e as Error)?.message || 'Could not attach the document')
+    } finally {
+      setDocBusy(false)
+    }
+  }
 
   if (status !== 'signedIn' || !me) return <Redirect href="/login" />
 
@@ -250,6 +284,37 @@ export default function EntryScreen() {
           </ScrollView>
         </Card>
       ) : null}
+
+      {/* Attached Documents & Certificates: same feature the Branch Manager has on the web dashboard */}
+      {serverId && (
+        <Card style={{ gap: 10 }}>
+          <T tone="h2">Attached Documents{docs.length > 0 ? ` (${docs.length})` : ''}</T>
+          {docError && <Banner tone="error" icon="alert-circle-outline">{docError}</Banner>}
+
+          {docs.length > 0 && (
+            <View style={{ gap: 8 }}>
+              {docs.map((d) => (
+                <Row key={d.id} style={{ justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: C.line, paddingBottom: 8 }}>
+                  <View style={{ flex: 1, marginRight: 8 }}>
+                    <T style={{ fontFamily: F.medium }}>{d.sub_type || d.category.toUpperCase()}</T>
+                    <T tone="small">{d.file_name} · {d.uploaded_by_name ? `By ${d.uploaded_by_name}` : 'Uploaded'}</T>
+                  </View>
+                  <Button title="View" variant="secondary" onPress={() => Linking.openURL(`${docBase}${d.url}`)} />
+                </Row>
+              ))}
+            </View>
+          )}
+
+          <T tone="label">Document type</T>
+          <Row style={{ flexWrap: 'wrap', gap: 8 }}>
+            {DOC_CATEGORIES.map((c) => (
+              <Chip key={c.value} label={c.label} selected={docCategory === c.value} onPress={() => setDocCategory(c.value)} />
+            ))}
+          </Row>
+
+          <Button title="Scan Document" icon="camera-outline" variant="gold" busy={docBusy} onPress={attachDocument} />
+        </Card>
+      )}
     </ScrollView>
   )
 }

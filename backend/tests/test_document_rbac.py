@@ -57,3 +57,36 @@ async def test_document_rbac_restrictions(client, tenant_a, clock):
         headers=await f("bm1"),
     )
     assert res_delete.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_document_raw_upload_for_mobile(client, tenant_a, clock):
+    """The mobile app never sends multipart/form-data: it PUTs raw bytes with metadata in the query string, same as
+    its photo uploads. A Sales Officer (mobile-only) can use this to attach a document to their own entry."""
+    f = Flow(client, tenant_a)
+    e = await f.entry("so1", day="2026-10-20")
+    eid = e["id"]
+
+    file_bytes = b"\xff\xd8\xff fake jpeg bytes"
+    res = await client.post(
+        f"/api/v1/entries/{eid}/documents/raw",
+        headers={**(await f("so1")), "Content-Type": "image/jpeg"},
+        params={"category": "kyc", "sub_type": "Aadhaar Card", "file_name": "aadhaar.jpg"},
+        content=file_bytes,
+    )
+    assert res.status_code == 201, res.text
+    doc = res.json()
+    assert doc["category"] == "kyc"
+    assert doc["sub_type"] == "Aadhaar Card"
+    assert doc["file_name"] == "aadhaar.jpg"
+    assert doc["mime_type"] == "image/jpeg"
+    assert doc["size_bytes"] == len(file_bytes)
+
+    # Other roles the SO's scope wouldn't reach are refused the same way the existing route is
+    res_bad = await client.post(
+        f"/api/v1/entries/{eid}/documents/raw",
+        headers={**(await f("admin")), "Content-Type": "image/jpeg"},
+        params={"category": "other"},
+        content=b"data",
+    )
+    assert res_bad.status_code == 403

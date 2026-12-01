@@ -14,6 +14,7 @@ BASE_URL = os.environ.get(
 os.environ["DATABASE_URL"] = f"{BASE_URL}/{TEST_DB}"
 os.environ["JWT_SECRET"] = "test-secret-at-least-32-bytes-long!!"
 os.environ["GEOCODER"] = "none"  # no network lookups in tests (geocoding is tested with fakes)
+os.environ["STORAGE_BACKEND"] = "local"  # tests never touch real cloud storage, whatever the developer's .env says
 os.environ["STORAGE_ROOT"] = str(Path(__file__).parent / ".storage")
 PASSWORD = "password123"
 

@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 import uuid
 from typing import Annotated
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +51,51 @@ async def list_documents(
     return [_doc_dict(d, name) for d, name in rows]
 
 
+async def _create_document(
+    session: AsyncSession,
+    user: User,
+    entry,
+    content: bytes,
+    filename: str,
+    mime: str,
+    category: str,
+    sub_type: str | None,
+    notes: str | None,
+) -> EntryDocument:
+    """Shared by both upload routes: validate the bytes, store them, and record the attachment."""
+    if not content:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Uploaded file is empty")
+    max_bytes = get_settings().max_upload_bytes
+    if len(content) > max_bytes:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"File exceeds {max_bytes // (1024 * 1024)}MB limit")
+
+    doc_id = uuid.uuid4()
+    clean_filename = "".join(c for c in (filename or f"doc_{doc_id}.jpg") if c.isalnum() or c in ".-_ ")
+    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    entry_ref = "".join(c for c in (entry.entry_code or str(entry.id)) if c.isalnum() or c in "-_")
+    storage_key = f"entries/{entry_ref}/{today_str}/{doc_id}_{clean_filename}"
+
+    get_storage().put(storage_key, content)
+
+    doc = EntryDocument(
+        id=doc_id,
+        company_id=user.company_id,
+        entry_id=entry.id,
+        uploaded_by=user.id,
+        category=category.lower().strip(),
+        sub_type=sub_type.strip() if sub_type else None,
+        file_name=clean_filename,
+        mime_type=mime or "application/octet-stream",
+        size_bytes=len(content),
+        storage_key=storage_key,
+        notes=notes.strip() if notes else None,
+    )
+    session.add(doc)
+    await session.commit()
+    await session.refresh(doc)
+    return doc
+
+
 @router.post("/entries/{entry_id}/documents", status_code=status.HTTP_201_CREATED)
 async def upload_document(
     entry_id: uuid.UUID,
@@ -61,44 +106,33 @@ async def upload_document(
     user: User = Depends(require_perm("documents.manage")),
     session: AsyncSession = Depends(get_session),
 ):
-    """Upload or scan a document (KYC, income proof, property doc) and attach to entry."""
+    """Upload or scan a document (KYC, income proof, property doc) and attach to entry. Multipart form (admin-web)."""
     e = await get_scoped_entry(session, user, entry_id)
-
     content = await file.read()
-    if not content:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Uploaded file is empty")
-    max_bytes = get_settings().max_upload_bytes
-    if len(content) > max_bytes:
-        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"File exceeds {max_bytes // (1024 * 1024)}MB limit")
-
-    doc_id = uuid.uuid4()
-    filename = file.filename or f"doc_{doc_id}.jpg"
-    clean_filename = "".join(c for c in filename if c.isalnum() or c in ".-_ ")
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    entry_ref = "".join(c for c in (e.entry_code or str(e.id)) if c.isalnum() or c in "-_")
-    storage_key = f"entries/{entry_ref}/{today_str}/{doc_id}_{clean_filename}"
-
-    store = get_storage()
-    store.put(storage_key, content)
-
-    mime = file.content_type or "application/octet-stream"
-    doc = EntryDocument(
-        id=doc_id,
-        company_id=user.company_id,
-        entry_id=e.id,
-        uploaded_by=user.id,
-        category=category.lower().strip(),
-        sub_type=sub_type.strip() if sub_type else None,
-        file_name=clean_filename,
-        mime_type=mime,
-        size_bytes=len(content),
-        storage_key=storage_key,
-        notes=notes.strip() if notes else None,
+    doc = await _create_document(
+        session, user, e, content, file.filename or f"doc_{uuid.uuid4()}.jpg",
+        file.content_type or "application/octet-stream", category, sub_type, notes,
     )
-    session.add(doc)
-    await session.commit()
-    await session.refresh(doc)
+    return _doc_dict(doc, user.full_name)
 
+
+@router.post("/entries/{entry_id}/documents/raw", status_code=status.HTTP_201_CREATED)
+async def upload_document_raw(
+    entry_id: uuid.UUID,
+    request: Request,
+    category: str = Query("other"),
+    sub_type: str | None = Query(None),
+    notes: str | None = Query(None),
+    file_name: str | None = Query(None),
+    user: User = Depends(require_perm("documents.manage")),
+    session: AsyncSession = Depends(get_session),
+):
+    """Same attachment as POST /documents, but the body is the raw file bytes with metadata in the query string
+    (the mobile app's own upload style, which never sends multipart/form-data)."""
+    e = await get_scoped_entry(session, user, entry_id)
+    content = await request.body()
+    mime = request.headers.get("content-type") or "application/octet-stream"
+    doc = await _create_document(session, user, e, content, file_name or f"doc_{uuid.uuid4()}.jpg", mime, category, sub_type, notes)
     return _doc_dict(doc, user.full_name)
 
 
