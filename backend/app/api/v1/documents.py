@@ -11,7 +11,7 @@ from app.core.config import get_settings
 from app.core.db import get_session
 from app.models.documents import EntryDocument
 from app.models.org import User
-from app.storage.base import get_storage, sign_document_url, verify_document_sig
+from app.storage.base import get_storage, key_prefix, region_branch_segments, sign_document_url, verify_document_sig
 
 router = APIRouter(tags=["documents"])
 
@@ -71,9 +71,12 @@ async def _create_document(
 
     doc_id = uuid.uuid4()
     clean_filename = "".join(c for c in (filename or f"doc_{doc_id}.jpg") if c.isalnum() or c in ".-_ ")
-    today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    now = datetime.now(timezone.utc)
+    region_code, branch_code = await region_branch_segments(session, entry.branch_id)
     entry_ref = "".join(c for c in (entry.entry_code or str(entry.id)) if c.isalnum() or c in "-_")
-    storage_key = f"entries/{entry_ref}/{today_str}/{doc_id}_{clean_filename}"
+    prefix = f"{key_prefix(now.year, region_code, branch_code, now.month)}/{entry_ref}"
+    ext = clean_filename.rsplit(".", 1)[-1].lower() if "." in clean_filename else "bin"
+    storage_key = f"{prefix}/{doc_id}.{ext}"
 
     get_storage().put(storage_key, content)
 

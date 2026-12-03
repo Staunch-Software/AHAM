@@ -1,8 +1,11 @@
 import hashlib
 import hmac
 import time
+import uuid
 from functools import lru_cache
 from typing import Protocol
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 
@@ -65,3 +68,39 @@ def verify_document_sig(doc_id: str, exp: int, sig: str) -> bool:
     key = get_settings().file_url_secret.encode()
     expected = hmac.new(key, f"doc.{doc_id}.{exp}".encode(), hashlib.sha256).hexdigest()
     return hmac.compare_digest(sig, expected)
+
+
+def _safe_segment(v: str) -> str:
+    return "".join(c for c in v if c.isalnum() or c in "-_") or "unknown"
+
+
+async def region_branch_segments(s: AsyncSession, branch_id: uuid.UUID | None) -> tuple[str, str]:
+    """(region_code, branch_code) path segments for a storage key, "unassigned" when either is missing."""
+    from app.models import Branch, Region  # local import: avoids a storage -> models -> storage cycle
+
+    branch = await s.get(Branch, branch_id) if branch_id else None
+    if branch is None:
+        return "unassigned", "unassigned"
+    region = await s.get(Region, branch.region_id) if branch.region_id else None
+    return _safe_segment(region.code) if region else "unassigned", _safe_segment(branch.code)
+
+
+def key_prefix(year: int, region_code: str, branch_code: str, month: int) -> str:
+    """bucket > year > region > branch > month, the shared prefix every object key is built under."""
+    return f"{year:04d}/{region_code}/{branch_code}/{month:02d}"
+
+
+def attach_to_entry(key: str, entry_ref: str) -> str:
+    """A photo's upload-time key has an '_unattached' folder where the Entry ID goes once it has one;
+    swap that folder for the real Entry ID, keeping the file name."""
+    prefix, sep, rest = key.rpartition("/_unattached/")
+    if not sep:
+        raise ValueError(f"key has no _unattached segment to replace: {key}")
+    return f"{prefix}/{entry_ref}/{rest}"
+
+
+def move(key: str, new_key: str) -> None:
+    """Relocate an object within the active storage backend (read + put + delete; no backend has a native rename)."""
+    store = get_storage()
+    store.put(new_key, store.read(key))
+    store.delete(key)

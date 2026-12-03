@@ -1,5 +1,5 @@
 import {
-  BarChart3, Building2, ClipboardList, Download, FileUp, GanttChartSquare, Headphones, LayoutDashboard, LineChart, ListChecks,
+  BarChart3, Building2, ClipboardList, Download, FileText, FileUp, GanttChartSquare, Headphones, LayoutDashboard, LineChart, ListChecks,
   type LucideIcon, MapPinned, PhoneCall, ScrollText, Settings as SettingsIcon, ShieldCheck, Sparkles, UserCog, Users,
 } from 'lucide-react'
 import { Database, Percent, SlidersHorizontal, TriangleAlert } from 'lucide-react'
@@ -31,6 +31,7 @@ export const PORTALS: Record<PortalKey, PortalDef> = {
           { to: 'map', label: 'Field map', icon: MapPinned, perms: ['map.read'] },
         ],
       },
+      { title: 'Documents', items: [{ to: 'entry-documents', label: 'Entry documents', icon: FileText, perms: ['documents.browse'] }] },
       { title: 'People', items: [{ to: 'team', label: 'Team', icon: Users, perms: ['team.read'] }] },
       {
         title: 'IRR', items: [

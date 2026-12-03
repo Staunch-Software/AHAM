@@ -57,13 +57,15 @@ class UserOut(ORM):
     exit_date: date | None
     must_change_password: bool
     status: str
+    # Extra branches besides branch_id (UserBranchAssignment), e.g. a Branch Manager covering two branches.
+    # Not populated by ORM validation (it isn't a column); callers fill it in explicitly.
+    branch_ids: list[uuid.UUID] = []
 
 
 class MeOut(UserOut):
     role_label: str = ""
     portal: str = ""
     permissions: list[str] = []
-    branch_ids: list[uuid.UUID] = []
     branch_name: str | None = None
     cluster_name: str | None = None
     region_name: str | None = None

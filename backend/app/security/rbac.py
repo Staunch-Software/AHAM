@@ -36,6 +36,8 @@ ROLES: dict[str, RoleDef] = {
     "sankalp_monitor": RoleDef("Sankalp monitor (HR)", "admin", 0, "company", None),
     "mis": RoleDef("MIS (Credit / Ops)", "admin", 0, "company", None),
     "admin": RoleDef("System admin", "admin", 0, "company", None),
+    # Read-only: browses the entries of its branch(es) for their customer details, photos and documents only.
+    "document_viewer": RoleDef("Document Viewer", "manage", 0, "branch", "branch"),
 }
 
 _READ = {"entries.read", "dashboard.read", "compliance.read", "map.read", "team.read"}
@@ -58,6 +60,7 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     "admin": frozenset(_READ | {"compliance.export", "users.manage", "org.manage", "settings.manage",
                                 "cp_subtypes.manage", "reference.import", "takeoff.export", "audit.read",
                                 "login_register.upload"}),
+    "document_viewer": frozenset({"documents.browse"}),
 }
 
 # Weighted average IRR (docs/irr-module.md): the management ladder, MIS and admin read the report (scoped as above);
@@ -75,7 +78,7 @@ for _perm, _roles in _IRR.items():
 #   Business Manager, Product Manager, and System Admin.
 _DOCUMENTS = {
     "documents.view": ("sales_officer", "branch_manager", "cluster_manager", "region_manager",
-                       "product_manager", "business_manager", "admin"),
+                       "product_manager", "business_manager", "admin", "document_viewer"),
     "documents.manage": ("sales_officer", "branch_manager"),
 }
 for _perm, _roles in _DOCUMENTS.items():

@@ -257,7 +257,16 @@ async def list_employees(
         base = base.where(User.status == status)
     total = (await s.execute(select(func.count()).select_from(base.subquery()))).scalar_one()
     rows = (await s.execute(base.order_by(User.full_name).offset((page - 1) * page_size).limit(page_size))).scalars().all()
-    return {"items": [UserOut.model_validate(r) for r in rows], "total": total, "page": page, "page_size": page_size}
+    assignments: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for uid, bid in (await s.execute(select(UserBranchAssignment.user_id, UserBranchAssignment.branch_id)
+                                     .where(UserBranchAssignment.user_id.in_([r.id for r in rows])))).all():
+        assignments.setdefault(uid, []).append(bid)
+    items = []
+    for r in rows:
+        out = UserOut.model_validate(r)
+        out.branch_ids = assignments.get(r.id, [])
+        items.append(out)
+    return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 
 async def _set_assignments(s: AsyncSession, user_id: uuid.UUID, branch_ids: list[uuid.UUID]) -> None:
@@ -280,7 +289,9 @@ async def create_employee(body: EmployeeIn, admin: User = Depends(require_users)
     await _set_assignments(s, u.id, body.branch_ids)
     audit(s, admin, "employee.create", "user", u.id)
     await _commit(s)
-    return {**UserOut.model_validate(u).model_dump(mode="json"), "temporary_password": password}
+    out = UserOut.model_validate(u)
+    out.branch_ids = list(set(body.branch_ids))
+    return {**out.model_dump(mode="json"), "temporary_password": password}
 
 
 @router.patch("/employees/{employee_id}", response_model=UserOut)
@@ -307,7 +318,13 @@ async def patch_employee(employee_id: uuid.UUID, body: EmployeePatch, admin: Use
                         .values(revoked_at=datetime.now(timezone.utc)))
     audit(s, admin, "employee.update", "user", u.id)
     await _commit(s)
-    return u
+    out = UserOut.model_validate(u)
+    if branch_ids is not None:
+        out.branch_ids = list(set(branch_ids))
+    else:
+        out.branch_ids = (await s.execute(select(UserBranchAssignment.branch_id)
+                                          .where(UserBranchAssignment.user_id == u.id))).scalars().all()
+    return out
 
 
 @router.post("/employees/{employee_id}/temporary-password")

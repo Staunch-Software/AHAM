@@ -205,6 +205,7 @@ export interface Employee {
   exit_date: string | null
   must_change_password: boolean
   status: string
+  branch_ids: string[]
 }
 
 export interface RoleDef { key: string; label: string; portal: string; level: number; scope: string; placement: string | null; permissions: string[] }

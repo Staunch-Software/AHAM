@@ -16,7 +16,7 @@ from app.core.config import get_settings
 from app.core.db import get_session
 from app.models import Photo, SankalpEntry, User
 from app.services.scope import entry_scope
-from app.storage.base import get_storage, sign_file_url, verify_file_sig
+from app.storage.base import get_storage, key_prefix, region_branch_segments, sign_file_url, verify_file_sig
 
 router = APIRouter(tags=["photos"])
 require_agent = require_perm("entries.create")
@@ -172,8 +172,12 @@ async def complete(photo_id: uuid.UUID, user: User = Depends(require_agent), s: 
         raise HTTPException(422, "File is not a valid image of the declared type")
     now = datetime.now(timezone.utc)
     ext = ALLOWED_MIME[p.mime_type]
-    key = f"{p.company_id}/{now:%Y/%m}/{pid}.{ext}"
-    thumb_key = f"{p.company_id}/{now:%Y/%m}/{pid}.thumb.jpg"
+    region_code, branch_code = await region_branch_segments(s, user.branch_id)
+    # No entry yet (photos are uploaded before the entry that will claim them exists): parked here, then
+    # moved into the entry's own folder by app.api.v1.entries.create_entry once it attaches this photo.
+    prefix = f"{key_prefix(now.year, region_code, branch_code, now.month)}/_unattached"
+    key = f"{prefix}/{pid}.{ext}"
+    thumb_key = f"{prefix}/{pid}.thumb.jpg"
     store.finalize(pid, key)
     store.put(thumb_key, buf.getvalue())
     p.storage_key, p.thumb_key, p.size_bytes, p.sha256 = key, thumb_key, size, digest

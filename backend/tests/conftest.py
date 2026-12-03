@@ -52,6 +52,7 @@ PEOPLE = [
     ("so1", "sales_officer", "branch", "B1"), ("so2", "sales_officer", "branch", "B2"),
     ("so3", "sales_officer", "branch", "B3"),
     ("bm1", "branch_manager", "branch", "B1"), ("bm3", "branch_manager", "branch", "B3"),
+    ("dv1", "document_viewer", "branch", "B1"),
     ("cm1", "cluster_manager", "cluster", "C1"), ("rm1", "region_manager", "region", "R1"),
     ("pm", "product_manager", None, None), ("bizm", "business_manager", None, None),
     ("caller1", "caller", None, None), ("caller2", "caller", None, None), ("master", "master_owner", None, None),

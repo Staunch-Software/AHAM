@@ -38,7 +38,7 @@ from app.services.sankalp.views import calling_detail, current_status
 from app.services.scope import entry_scope
 from app.services.settings import load_settings
 from app.services.tabular import parse_date
-from app.storage.base import sign_file_url
+from app.storage.base import attach_to_entry, move, sign_file_url
 from app.workers.outbox import notify_outbox
 
 router = APIRouter(tags=["entries"])
@@ -241,8 +241,14 @@ async def create_entry(body: EntryIn, user: User = Depends(require_perm("entries
                         location=loc, clock_at_last_contact=body.device_clock_at_last_contact, photo_count=len(photos))
     try:
         await s.flush()
+        entry_ref = "".join(c for c in e.entry_code if c.isalnum() or c in "-_")
         for p in photos:
             p.entry_id = e.id
+            # Move out of the upload-time "_unattached" folder into this entry's own folder.
+            new_key, new_thumb_key = attach_to_entry(p.storage_key, entry_ref), attach_to_entry(p.thumb_key, entry_ref)
+            move(p.storage_key, new_key)
+            move(p.thumb_key, new_thumb_key)
+            p.storage_key, p.thumb_key = new_key, new_thumb_key
         s.add(EntryEvent(entry_id=e.id, company_id=user.company_id, kind="created", actor_id=user.id,
                          detail={"entry_code": e.entry_code, "synced_after_s": round((received - body.submitted_at_device).total_seconds())}))
         s.add(OutboxEvent(company_id=user.company_id, event_type="entry.created",

@@ -32,8 +32,13 @@ function PersonDialog({ person, onClose, onCreated }: { person?: Employee; onClo
     employee_code: person?.employee_code ?? '', full_name: person?.full_name ?? '', email: person?.email ?? '', phone: person?.phone ?? '',
     role: person?.role ?? 'sales_officer', designation: person?.designation ?? '', branch_id: person?.branch_id ?? '', cluster_id: person?.cluster_id ?? '',
     region_id: person?.region_id ?? '', spoke: person?.spoke ?? '', joining_date: person?.joining_date ?? '', exit_date: person?.exit_date ?? '', status: person?.status ?? 'active',
+    branch_ids: person?.branch_ids ?? [],
   })
   const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value })
+  const toggleExtraBranch = (id: string) => setV((prev) => ({
+    ...prev,
+    branch_ids: prev.branch_ids.includes(id) ? prev.branch_ids.filter((b) => b !== id) : [...prev.branch_ids, id],
+  }))
   const role = roles?.roles.find((r) => r.key === v.role)
   const n = (s: string) => s.trim() || null
   const m = useMutation({
@@ -42,6 +47,7 @@ function PersonDialog({ person, onClose, onCreated }: { person?: Employee; onClo
         full_name: v.full_name.trim(), email: n(v.email), phone: n(v.phone), role: v.role, designation: n(v.designation),
         branch_id: n(v.branch_id), cluster_id: n(v.cluster_id), region_id: n(v.region_id), spoke: n(v.spoke),
         joining_date: n(v.joining_date), exit_date: n(v.exit_date),
+        branch_ids: role?.placement === 'branch' ? v.branch_ids.filter((b) => b !== v.branch_id) : [],
       }
       return person ? (await api.patch(`/employees/${person.id}`, { ...body, status: v.status })).data
         : (await api.post('/employees', { ...body, employee_code: v.employee_code.trim() })).data
@@ -66,6 +72,21 @@ function PersonDialog({ person, onClose, onCreated }: { person?: Employee; onClo
         {role?.placement === 'cluster' && <Field label="Cluster"><Select value={v.cluster_id} onChange={set('cluster_id')}><option value="">Choose…</option>{clusters?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>}
         {role?.placement === 'region' && <Field label="Region"><Select value={v.region_id} onChange={set('region_id')}><option value="">Choose…</option>{regions?.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>}
         {role?.placement === 'branch' && <Field label="Spoke"><Input value={v.spoke} onChange={set('spoke')} /></Field>}
+        {role?.placement === 'branch' && (
+          <div className="sm:col-span-2">
+            <Field label="Additional branches (optional)" hint="Besides the branch above, e.g. one person covering two branches.">
+              <div className="max-h-40 overflow-y-auto custom-scrollbar rounded-lg border border-slate-300 bg-white p-2">
+                {!branches?.length && <p className="px-1 py-1 text-xs text-slate-400">No branches yet</p>}
+                {branches?.filter((b) => b.id !== v.branch_id).map((b) => (
+                  <label key={b.id} className="flex cursor-pointer items-center gap-2 rounded-md px-1.5 py-1 text-sm text-slate-700 hover:bg-slate-50">
+                    <input type="checkbox" checked={v.branch_ids.includes(b.id)} onChange={() => toggleExtraBranch(b.id)} className="h-4 w-4 rounded border-slate-300 text-brand-700 focus:ring-brand-500" />
+                    {b.name}
+                  </label>
+                ))}
+              </div>
+            </Field>
+          </div>
+        )}
         <Field label="Email (optional)"><Input type="email" value={v.email} onChange={set('email')} /></Field>
         <Field label="Phone (optional)"><Input value={v.phone} onChange={set('phone')} /></Field>
         <Field label="Joining date"><Input type="date" value={v.joining_date} onChange={set('joining_date')} /></Field>

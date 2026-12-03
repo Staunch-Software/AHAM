@@ -26,6 +26,8 @@ import Compliance from '../features/compliance/Compliance'
 import Dashboard from '../features/dashboard/Dashboard'
 import EntryDetail from '../features/entries/EntryDetail'
 import EntryList from '../features/entries/EntryList'
+import EntryDocumentDetail from '../features/documents/EntryDocumentDetail'
+import EntryDocuments from '../features/documents/EntryDocuments'
 import DisbursementRegister from '../features/irr/DisbursementRegister'
 import IrrAnalyticsPage from '../features/irr/IrrAnalyticsPage'
 import IrrExceptions from '../features/irr/IrrExceptions'
@@ -48,7 +50,7 @@ const PAGES: Record<string, () => ReactElement> = {
   queues: () => <Queues />, takeoff: () => <Takeoff />, users: () => <Users />, organization: () => <Organization />,
   settings: () => <Settings />, audit: () => <Audit />,
   irr: () => <IrrReport />, 'irr-analytics': () => <IrrAnalyticsPage />, 'irr-data': () => <DisbursementRegister />, 'irr-exceptions': () => <IrrExceptions />,
-  'irr-settings': () => <IrrSettings />,
+  'irr-settings': () => <IrrSettings />, 'entry-documents': () => <EntryDocuments />,
 }
 
 export function NotFound() {
@@ -85,6 +87,7 @@ function PortalRoutes({ portal }: { portal: PortalKey }) {
         <Route index element={<PortalHome portal={portal} />} />
         {items.map((i) => <Route key={i.to} path={i.to} element={<Gate perms={i.perms}>{PAGES[i.to]()}</Gate>} />)}
         <Route path="entries/:id" element={<Gate perms={['entries.read']}><EntryDetail /></Gate>} />
+        <Route path="entry-documents/:id" element={<Gate perms={['documents.browse']}><EntryDocumentDetail /></Gate>} />
         {portal === 'callcentre' && <Route path="calls/:id" element={<Gate perms={['calls.work']}><CallScreen /></Gate>} />}
         <Route path="*" element={<NotFound />} />
       </Route>
