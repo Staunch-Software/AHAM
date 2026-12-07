@@ -8,7 +8,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -23,6 +23,7 @@ from app.models import (
     LeadCard,
     OutboxEvent,
     Photo,
+    Recording,
     Region,
     SankalpEntry,
     User,
@@ -249,6 +250,10 @@ async def create_entry(body: EntryIn, user: User = Depends(require_perm("entries
             move(p.storage_key, new_key)
             move(p.thumb_key, new_thumb_key)
             p.storage_key, p.thumb_key = new_key, new_thumb_key
+        # recordings of this draft now belong to the entry (the entry itself is never changed by a recording)
+        await s.execute(update(Recording).where(
+            Recording.company_id == user.company_id, Recording.so_user_id == user.id,
+            Recording.draft_id == body.client_entry_id, Recording.entry_id.is_(None)).values(entry_id=e.id))
         s.add(EntryEvent(entry_id=e.id, company_id=user.company_id, kind="created", actor_id=user.id,
                          detail={"entry_code": e.entry_code, "synced_after_s": round((received - body.submitted_at_device).total_seconds())}))
         s.add(OutboxEvent(company_id=user.company_id, event_type="entry.created",

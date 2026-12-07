@@ -3,15 +3,18 @@ import { router } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Header } from '@/components/Header'
+import { NO_VOICE, VoiceCard, type VoiceDraft } from '@/components/VoiceCard'
 import { Banner, Button, Card, Chip, Field, Icon, type IconName, Pill, Row, T } from '@/components/ui'
 import { api, lastServerContact } from '@/lib/api'
 import { GPS_TIMEOUT_MS, MAX_PHOTOS } from '@/lib/config'
 import { kvGet, kvSet, saveEntry } from '@/lib/db'
 import { type Fix, getFix } from '@/lib/location'
 import { CameraDenied, deletePhotoFile, type DraftPhoto, takePhoto } from '@/lib/photos'
+import type { RecordingPolicy } from '@/lib/recordings'
 import { useCached } from '@/lib/remote'
 import { CATEGORIES, type CategoryKey, cleanPhone, entryCode, istDate, kekaTime, phoneProblem } from '@/lib/rules'
 import { useSession } from '@/lib/session'
+import { decide, type Review } from '@/lib/suggestions'
 import { runSync } from '@/lib/sync'
 import { C, F } from '@/lib/theme'
 
@@ -20,24 +23,36 @@ const ICONS: Record<CategoryKey, IconName> = {
   contact_point: 'storefront-outline', existing_customer: 'account-check-outline', existing_applicant: 'file-document-outline',
 }
 
-interface Draft { category: CategoryKey | null; cpSubtype: string | null; name: string; phone: string; description: string; keka: string; photos: DraftPhoto[] }
-const EMPTY: Draft = { category: null, cpSubtype: null, name: '', phone: '', description: '', keka: '', photos: [] }
+/**
+ * The form being filled. `draftId` is fixed when the draft starts and becomes the entry's local id at Submit, so a
+ * voice recording made for this draft always belongs to this entry and to no other.
+ */
+interface Draft {
+  draftId: string; category: CategoryKey | null; cpSubtype: string | null; name: string; phone: string; description: string; keka: string
+  photos: DraftPhoto[]; voice: VoiceDraft; review: Review | null
+}
+const EMPTY: Draft = { draftId: '', category: null, cpSubtype: null, name: '', phone: '', description: '', keka: '', photos: [], voice: NO_VOICE, review: null }
+const freshDraft = (): Draft => ({ ...EMPTY, draftId: Crypto.randomUUID() })
 
 interface Saved { code: string; localId: string; fix: Fix; sent: boolean | null }
 
 export default function NewEntry() {
   const { me } = useSession()
   const draftKey = `draft:${me?.id}`
-  const [d, setD] = useState<Draft>(EMPTY)
+  const [d, setD] = useState<Draft>(freshDraft)
   const [touched, setTouched] = useState(false)
   const [saving, setSaving] = useState(false)
   const [snapping, setSnapping] = useState(false)
   const [saved, setSaved] = useState<Saved | null>(null)
   const loaded = useRef(false)
   const subtypes = useCached<{ id: string; label: string }[]>('cp_subtypes', '/cp-subtypes/active')
+  const policy = useCached<RecordingPolicy>('recording_policy', '/settings/public')
 
   // The form survives the app being closed: the draft is kept on the phone (debounced).
-  useEffect(() => { kvGet<Draft>(draftKey).then((v) => { if (v) setD({ ...EMPTY, ...v }) }).finally(() => { loaded.current = true }) }, [draftKey])
+  useEffect(() => {
+    kvGet<Draft>(draftKey).then((v) => { if (v) setD({ ...EMPTY, ...v, draftId: v.draftId || Crypto.randomUUID(), voice: { ...NO_VOICE, ...v.voice } }) })
+      .finally(() => { loaded.current = true })
+  }, [draftKey])
   useEffect(() => {
     if (!loaded.current) return
     const t = setTimeout(() => { kvSet(draftKey, d).catch(() => {}) }, 500)
@@ -94,7 +109,7 @@ export default function NewEntry() {
     setSaving(true)
     try {
       const fix = await getFix(GPS_TIMEOUT_MS)  // at most 8 s; without a fix the entry is saved anyway
-      const localId = Crypto.randomUUID()
+      const localId = d.draftId
       const code = entryCode(me.employee_code, submittedAt)
       const lastContact = await lastServerContact()
       const body = JSON.stringify({
@@ -111,7 +126,7 @@ export default function NewEntry() {
         entry_day: istDate(submittedAt), created_at: Date.now(),
       }, d.photos, draftKey)
       setSaved({ code, localId, fix, sent: null })
-      setD(EMPTY)
+      setD(freshDraft())
       setTouched(false)
       const report = await runSync(me.id)
       setSaved((s) => (s && s.localId === localId ? { ...s, sent: !!report && report.accepted > 0 && !report.stopped } : s))
@@ -142,6 +157,12 @@ export default function NewEntry() {
             </View>
           )}
         </Card>
+
+        {me && (
+          <VoiceCard ownerId={me.id} draftId={d.draftId} values={{ name: d.name, phone: d.phone, description: d.description }}
+            review={d.review} voice={d.voice} policy={policy.data} setVoice={(v) => set('voice', v)}
+            onDecide={(item, decision, recordingId, opts) => setD((x) => decide(x, item, decision, recordingId, opts))} />
+        )}
 
         <Card style={{ gap: 14 }}>
           <Field label="Name of person met" value={d.name} onChangeText={(t) => set('name', t)} autoCapitalize="words" error={show('name')} testID="f-name" />

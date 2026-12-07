@@ -19,9 +19,21 @@ router = APIRouter(tags=["reference"])
 
 
 # ---- Settings ----
+# What any signed-in user (the SO app) may read; everything else (limits, thresholds, role mappings) is admin-only.
+PUBLIC_SETTINGS = ("recording_conversation_enabled", "recording_dictation_enabled", "recording_consent_notice",
+                   "recording_consent_notice_version")
+
+
 @router.get("/settings")
-async def get_settings_(user: User = Depends(current_user), s: AsyncSession = Depends(get_session)):
-    return (await load_settings(s, user.company_id)).model_dump(mode="json")
+async def get_settings_(admin: User = Depends(require_perm("settings.manage")), s: AsyncSession = Depends(get_session)):
+    return (await load_settings(s, admin.company_id)).model_dump(mode="json")
+
+
+@router.get("/settings/public")
+async def get_public_settings(user: User = Depends(current_user), s: AsyncSession = Depends(get_session)):
+    """The few company settings the apps need: today only the voice-recording policy and its consent notice."""
+    cfg = (await load_settings(s, user.company_id)).model_dump(mode="json")
+    return {k: cfg[k] for k in PUBLIC_SETTINGS}
 
 
 @router.patch("/settings")

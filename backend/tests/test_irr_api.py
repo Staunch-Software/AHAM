@@ -181,8 +181,8 @@ async def test_scope_and_permissions(client, loaded):
     rep = (await client.get(f"/api/v1/irr/report?as_of={DAY}", headers=bm)).json()
     assert list(_rows(rep)) == ["Branch One"] and rep["total"]["label"] == "Total"
     assert rep["total"]["periods"]["MTD"]["irr"] == 13.03  # Branch One only
-    other = (await client.get(f"/api/v1/irr/detail?as_of={DAY}&period=YTD&branch_id={t['b3']}", headers=bm)).json()
-    assert other["total"] == 0  # another branch's loans are never shown
+    other = await client.get(f"/api/v1/irr/detail?as_of={DAY}&period=YTD&branch_id={t['b3']}", headers=bm)
+    assert other.status_code == 403 and other.json()["detail"]["code"] == "out_of_scope"  # another branch: refused
     rm = await as_(client, t, "rm1")
     assert list(_rows((await client.get(f"/api/v1/irr/report?as_of={DAY}", headers=rm)).json())) == ["Branch One", "Branch Two"]
     for key in ("caller1", "so1", "master", "monitor"):

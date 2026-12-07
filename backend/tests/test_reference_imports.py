@@ -4,7 +4,7 @@ from tests.conftest import as_, auth, login
 
 async def test_settings_defaults_and_validated_patch(client, tenant_a):
     admin = await as_(client, tenant_a, "admin")
-    s = (await client.get("/api/v1/settings", headers=await as_(client, tenant_a, "so1"))).json()
+    s = (await client.get("/api/v1/settings", headers=admin)).json()
     assert s["takeoff_start"] == "2026-09-22" and s["first_call_date"] == "2026-09-24"
     assert (s["repeat_window_days"], s["max_unanswered_lead"], s["daily_entry_target"], s["daily_lead_target"]) == (30, 9, 10, 5)
     assert s["same_day_calling"] is False and s["duplicate_tcs_rule"] == "latest"

@@ -26,6 +26,8 @@ services:
       GEOCODER: ${GEOCODER:-nominatim}
       GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-FieldSync/0.1 (dev)}
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      # voice recordings: the service-account key file lives in ./secrets (git-ignored), read-only in the container
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp/gcp-sa.json
     depends_on:
       db:
         condition: service_healthy
@@ -35,6 +37,7 @@ services:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
       - storage:/data/storage
+      - ./secrets:/run/secrets/gcp:ro
 
 volumes:
   pgdata:

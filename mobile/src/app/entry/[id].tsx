@@ -5,8 +5,9 @@ import { Image, Linking, ScrollView, StyleSheet, View } from 'react-native'
 import { Banner, Button, Card, Chip, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
 import { api, serverUrl } from '@/lib/api'
 import { CameraDenied } from '@/lib/photos'
-import { getEntry, type LocalEntry, type LocalPhoto, photosOf } from '@/lib/db'
+import { getEntry, type LocalEntry, type LocalPhoto, type LocalRecording, photosOf, recordingsOfDraft } from '@/lib/db'
 import { type AttachedDoc, captureDocumentPhoto, DOC_CATEGORIES, listDocuments, uploadDocument } from '@/lib/documents'
+import { voiceNoteText } from '@/lib/recordings'
 import { categoryLabel } from '@/lib/rules'
 import { useSession } from '@/lib/session'
 import { runSync, useSyncStatus } from '@/lib/sync'
@@ -32,6 +33,7 @@ export default function EntryScreen() {
   const sync = useSyncStatus()
   const [local, setLocal] = useState<LocalEntry | null>(null)
   const [photos, setPhotos] = useState<LocalPhoto[]>([])
+  const [voice, setVoice] = useState<LocalRecording | null>(null)
   const [server, setServer] = useState<ServerDetail | null>(null)
   const serverId = id?.startsWith('s:') ? id.slice(2) : local?.server_id
 
@@ -39,6 +41,7 @@ export default function EntryScreen() {
     if (!id || id.startsWith('s:')) return
     setLocal(await getEntry(id))
     setPhotos(await photosOf(id))
+    setVoice((await recordingsOfDraft(id))[0] ?? null)
   }, [id])
 
   useEffect(() => { load() }, [load, sync.lastRunAt])
@@ -227,6 +230,7 @@ export default function EntryScreen() {
       <Card style={{ gap: 6 }}>
         <T tone="h2">Meeting Details</T>
         <KV k="Description" v={body?.description || server?.description} />
+        {voice && <KV k="Voice note" v={voiceNoteText(voice)} />}
         {server?.cp_subtype_label && <KV k="CP sub-type" v={server.cp_subtype_label} />}
         {(body?.keka_photo_time || server?.keka_photo_time) && (
           <KV k="Keka photo time" v={(body?.keka_photo_time || server?.keka_photo_time)?.slice(0, 5)} />

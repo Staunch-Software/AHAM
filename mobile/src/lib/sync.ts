@@ -4,7 +4,12 @@ import { useEffect, useState } from 'react'
 import { AppState } from 'react-native'
 import { api, ApiError, AuthError, NetworkError } from './api'
 import { SYNC_INTERVAL_MS, UPLOAD_TIMEOUT_MS } from './config'
-import { countPending, dueEntries, type LocalPhoto, markPhotoUploaded, photosOf, updateEntry } from './db'
+import {
+  countPending, draftSubmitted, dueEntries, dueRecordings, getRecording, type LocalPhoto, type LocalRecording, markConsentUploaded,
+  markPhotoUploaded, pendingConsents, photosOf, recordingsToForget, removeRecordingRow, updateEntry, updateRecording,
+} from './db'
+import { recordingsOnce, type RecStore, type RecTransport } from './recordingEngine'
+import { deleteAudioFile } from './recordings'
 import { OffsetMismatch, Permanent, type Report, Retryable, SignedOut, type Store, syncOnce, type Transport } from './syncEngine'
 
 async function wrap<T>(fn: () => Promise<T>): Promise<T> {
@@ -46,6 +51,47 @@ const transport: Transport = {
   postEntry: (body) => wrap(() => api('POST', '/entries', { rawBody: body, headers: { 'Content-Type': 'application/json' } })),
 }
 
+const recTransport: RecTransport = {
+  postConsent: (c) => wrap(async () => {
+    const x = c as any
+    await api('POST', '/recordings/consents', { body: {
+      id: x.id, draft_id: x.draft_id, decision: x.decision, purpose: x.purpose, notice_version: x.notice_version, decided_at_device: x.decided_at } })
+  }),
+  initiate: (r) => wrap(() => {
+    const x = r as LocalRecording
+    return api('POST', '/recordings/initiate', { body: {
+      recording_id: x.id, draft_id: x.draft_id, mode: x.mode, language: x.language, form_version: x.form_version,
+      consent_id: x.consent_id, mime_type: x.mime, size_bytes: x.size, sha256: x.sha256, duration_ms: x.duration_ms } })
+  }),
+  put: (r, offset) => wrap(async () => {
+    const x = r as LocalRecording
+    if (!x.path) throw new Permanent('The recording is no longer on this phone')
+    const bytes = await new File(x.path).bytes()
+    return api('PUT', `/recordings/${x.id}`, {
+      rawBody: bytes.slice(offset) as Uint8Array<ArrayBuffer>, timeoutMs: UPLOAD_TIMEOUT_MS,
+      headers: { 'Content-Type': x.mime, 'Content-Range': `bytes ${offset}-${x.size - 1}/${x.size}` },
+    })
+  }),
+  complete: (r) => wrap(() => api('POST', `/recordings/${r.id}/complete`)),
+  status: (r) => wrap(() => api('GET', `/recordings/${r.id}`)),
+  remove: (r) => wrap(async () => { await api('DELETE', `/recordings/${r.id}`) }),
+}
+
+const recStoreFor = (ownerId: string): RecStore => ({
+  pendingConsents: () => pendingConsents(ownerId),
+  consentUploaded: (id) => markConsentUploaded(id),
+  due: (now, force) => dueRecordings(ownerId, now, force),
+  update: (id, fields) => updateRecording(id, fields),
+  removed: async (id) => { deleteAudioFile((await getRecording(id))?.path ?? null); await removeRecordingRow(id) },
+  submitted: (draftId) => draftSubmitted(draftId),
+})
+
+/** Ask the server to try a failed or unavailable recording again (same recording: never a second job). */
+export async function retryRecording(id: string) {
+  const st = await api<{ state: LocalRecording['state']; error_code: string | null }>('POST', `/recordings/${id}/retry`)
+  await updateRecording(id, { state: st.state, error_code: st.error_code })
+}
+
 const storeFor = (ownerId: string): Store => ({
   due: (now, force) => dueEntries(ownerId, now, force),
   photos: (localId) => photosOf(localId),
@@ -70,6 +116,13 @@ export function runSync(ownerId: string, force = false): Promise<Report | null> 
     publish({ running: true, error: null })
     try {
       const report = await syncOnce(storeFor(ownerId), transport, { force })
+      // recordings after the entries, and never in their way
+      if (!report.stopped) {
+        try {
+          await recordingsOnce(recStoreFor(ownerId), recTransport, { force })
+          for (const r of await recordingsToForget(ownerId)) { deleteAudioFile(r.path); await updateRecording(r.id, { path: null }) }
+        } catch { /* tried again next pass */ }
+      }
       publish({ lastReport: report, lastRunAt: Date.now(), error: report.stopped === 'signed_out' ? 'Signed out: sign in to send your entries' : null })
       return report
     } catch (e) {

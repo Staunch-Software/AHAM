@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowDown, ArrowUp, CalendarX, Check, Plus, Save, Trash2 } from 'lucide-react'
 import { ReactNode, useEffect, useState } from 'react'
-import { Button, Card, cx, ErrorBox, Input, Note, PageTitle, Select, Toggle } from '../../components/ui'
+import { Button, Card, cx, ErrorBox, Input, Note, PageTitle, Select, Textarea, Toggle } from '../../components/ui'
 import { api, errorMessage } from '../../services/api'
 import { useAuth } from '../../services/auth'
 import { useRoles } from '../../services/meta'
@@ -49,6 +49,14 @@ function SankalpSettings() {
       {row('Allow same-day calling', <Toggle label={v.same_day_calling ? 'On' : 'Off: called from the next day'} checked={v.same_day_calling} onChange={(c) => set('same_day_calling', c)} />)}
       {row('A TCS ID repeated in the login register', <Select value={v.duplicate_tcs_rule} onChange={(e) => set('duplicate_tcs_rule', e.target.value)}><option value="latest">The latest row wins</option><option value="first">The first row wins</option></Select>)}
       {row('A Sales Officer with no attendance row that day', <Select value={v.unmarked_attendance ?? 'present'} onChange={(e) => set('unmarked_attendance', e.target.value)}><option value="present">Counted as present (shown as not marked)</option><option value="absent">Counted as absent (AB)</option></Select>)}
+
+      <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-gold-700">Voice recordings (lender policy)</h3>
+      <p className="mb-1 text-xs text-slate-500">Lets a Sales Officer record a visit so the form can be filled from what was said. Both are off by default; with both off the app shows no recording at all. Transcription also needs the Google setup and region check on the server.</p>
+      {row('Customer conversation recording', <Toggle label={v.recording_conversation_enabled ? 'On: only after the customer agrees' : 'Off'} checked={v.recording_conversation_enabled} onChange={(c) => set('recording_conversation_enabled', c)} />, 'The Sales Officer shows the notice below and records the customer’s answer before the microphone is used')}
+      {row('Agent dictation after the visit', <Toggle label={v.recording_dictation_enabled ? 'On' : 'Off'} checked={v.recording_dictation_enabled} onChange={(c) => set('recording_dictation_enabled', c)} />, 'The Sales Officer’s own spoken note; no customer voice')}
+      {row('Consent notice shown to the customer', <Textarea rows={4} aria-label="Consent notice" value={v.recording_consent_notice} onChange={(e) => set('recording_consent_notice', e.target.value)} />)}
+      {row('Notice version', <Input aria-label="Notice version" value={v.recording_consent_notice_version} onChange={(e) => set('recording_consent_notice_version', e.target.value)} />, 'Change it whenever the notice text changes: every consent records the version it was given')}
+      {row('Delete the audio on the server after', <label className="flex items-center gap-2"><Input type="number" min={1} max={365} aria-label="Audio retention" value={v.recording_audio_retention_days} onChange={(e) => set('recording_audio_retention_days', Number(e.target.value))} /><span className="w-14 text-xs text-slate-500">days</span></label>)}
 
       <h3 className="mt-6 text-xs font-semibold uppercase tracking-wider text-brand-600">Designation to role (roster upload)</h3>
       <div className="mt-2 grid gap-2 sm:grid-cols-2">

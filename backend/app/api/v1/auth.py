@@ -1,17 +1,21 @@
 import asyncio
+import uuid
 from datetime import datetime, timedelta, timezone
 
+import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import current_user_any, token_claims
+from app.api.deps import bearer, current_user_any, token_claims
 from app.core.config import get_settings
 from app.core.db import get_session
 from app.models import Branch, Cluster, Company, RefreshToken, Region, User, UserBranchAssignment
-from app.schemas.org import ChangePasswordIn, LoginIn, MeOut, RefreshIn, TokenOut
+from app.schemas.org import ChangePasswordIn, LoginIn, LogoutIn, MeOut, RefreshIn, TokenOut
 from app.security.passwords import (
     create_access_token,
+    decode_access_token,
     hash_password,
     hash_refresh_token,
     new_refresh_token,
@@ -27,19 +31,22 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 _DUMMY_HASH = hash_password("not-a-real-password")
 
 
-async def _issue(session: AsyncSession, user: User, portal: str) -> TokenOut:
+async def _issue(session: AsyncSession, user: User, portal: str, session_id: uuid.UUID | None = None) -> TokenOut:
+    """A new refresh token, and an access token bound to the same sign-in session (a new one unless given)."""
     raw, hashed = new_refresh_token()
+    session_id = session_id or uuid.uuid4()
     session.add(
         RefreshToken(
             user_id=user.id,
             token_hash=hashed,
+            session_id=session_id,
             portal=portal,
             expires_at=datetime.now(timezone.utc) + timedelta(days=get_settings().refresh_token_days),
         )
     )
     await session.commit()
     return TokenOut(
-        access_token=create_access_token(str(user.id), str(user.company_id), user.role, portal),
+        access_token=create_access_token(str(user.id), str(user.company_id), user.role, portal, str(session_id)),
         refresh_token=raw,
         role=user.role,
         portal=portal,
@@ -110,19 +117,30 @@ async def refresh(body: RefreshIn, session: AsyncSession = Depends(get_session))
     # A session opened at one portal dies if the user's role moves to another portal (or they leave).
     if not user or user.status != "active" or row.portal != portal_of(user.role) or await _left_company(session, user):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid refresh token")
-    row.revoked_at = now  # rotation: each refresh token is single-use
-    return await _issue(session, user, row.portal)
+    row.revoked_at = now  # rotation: each refresh token is single-use; the session goes on
+    return await _issue(session, user, row.portal, row.session_id)
 
 
 @router.post("/logout", status_code=204)
-async def logout(body: RefreshIn, session: AsyncSession = Depends(get_session)):
-    row = (
-        await session.execute(
-            select(RefreshToken).where(RefreshToken.token_hash == hash_refresh_token(body.refresh_token))
-        )
-    ).scalar_one_or_none()
-    if row and not row.revoked_at:
-        row.revoked_at = datetime.now(timezone.utc)
+async def logout(body: LogoutIn | None = None, creds: HTTPAuthorizationCredentials | None = Depends(bearer),
+                 session: AsyncSession = Depends(get_session)):
+    """Ends the sign-in session named by the refresh token and/or the bearer access token: its refresh tokens and
+    every access token issued for it stop working at once. Always 204, so it never tells whether a token existed."""
+    sessions: set[uuid.UUID] = set()
+    if body and body.refresh_token:
+        sid = (await session.execute(select(RefreshToken.session_id).where(
+            RefreshToken.token_hash == hash_refresh_token(body.refresh_token)))).scalar_one_or_none()
+        if sid:
+            sessions.add(sid)
+    if creds:
+        try:
+            sessions.add(uuid.UUID(decode_access_token(creds.credentials)["sid"]))
+        except (jwt.PyJWTError, KeyError, ValueError, TypeError):
+            pass  # an expired or foreign token has no session to end
+    if sessions:
+        await session.execute(update(RefreshToken).where(RefreshToken.session_id.in_(sessions),
+                                                         RefreshToken.revoked_at.is_(None))
+                              .values(revoked_at=datetime.now(timezone.utc)))
         await session.commit()
 
 
