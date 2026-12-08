@@ -36,7 +36,7 @@ class Settings(BaseSettings):
     # and service-account credentials above, so no separate API key).
     summarize_documents: bool = False
     vertex_ai_location: str = "us-central1"
-    gemini_model: str = "gemini-2.5-flash"
+    document_gemini_model: str = "gemini-2.5-flash"
     max_upload_bytes: int = 15 * 1024 * 1024
     cors_origins: str = "http://localhost:5173"
     # Place names for coordinates. nominatim = free OpenStreetMap lookup (light use only: usage policy applies,
@@ -44,6 +44,18 @@ class Settings(BaseSettings):
     geocoder: str = "nominatim"
     geocoder_user_agent: str = "FieldSync/0.1 (set GEOCODER_USER_AGENT with a contact email)"
     google_maps_api_key: str = ""
+    # Voice recordings: Google Speech-to-Text V2 (chirp_3) and Gemini on Vertex AI, with one service account
+    # (GOOGLE_APPLICATION_CREDENTIALS, read by the Google libraries themselves). Live processing stays off until the
+    # project and both locations are set, both locations are in PROCESSING_ALLOWED_LOCATIONS (the lender-approved
+    # regions) and `python -m app.recordings_check` has passed for that location. There is never a fallback region.
+    google_cloud_project: str = ""
+    speech_location: str = ""
+    speech_model: str = "chirp_3"
+    gemini_location: str = ""
+    gemini_model: str = "gemini-3.5-flash"
+    processing_allowed_locations: str = ""  # comma list, e.g. "asia-south1"
+    max_recording_bytes: int = 15 * 1024 * 1024  # must fit through the proxy (Caddy request_body 16MB); 10 min of audio is ~5 MB
+    recording_max_seconds: int = 600
 
 
     @model_validator(mode="after")

@@ -29,7 +29,9 @@ from app.schemas.org import (
 from app.security.passwords import hash_password, temporary_password
 from app.security.rbac import PERMISSIONS, PORTALS, ROLES, has_perm
 from app.services.reference import audit
-from app.services.scope import user_scope, visible_branch_ids
+from app.services.scope import caller_branch_ids, user_scope, visible_branch_ids
+
+CALL_CENTRE_ROLES = ("caller", "master_owner")
 
 router = APIRouter(tags=["organization"])
 require_org = require_perm("org.manage")
@@ -82,9 +84,22 @@ async def patch_company(company_id: uuid.UUID, body: CompanyPatch, admin: User =
 
 
 # ---- Regions ----
+async def _listable_branch_ids(s: AsyncSession, user: User) -> set[uuid.UUID] | None:
+    """The branches a user's pick-lists may show (None = all of the company): their scope; for a caller, the
+    branches of the entries on their own list; the call-centre lead and other company-wide roles see them all."""
+    if has_perm(user.role, "calls.work") and not has_perm(user.role, "calls.manage"):
+        return await caller_branch_ids(s, user)
+    return await visible_branch_ids(s, user)
+
+
 @router.get("/regions", response_model=list[RegionOut])
 async def list_regions(user: User = Depends(current_user), s: AsyncSession = Depends(get_session)):
-    return (await s.execute(select(Region).where(Region.company_id == user.company_id).order_by(Region.name))).scalars().all()
+    """The regions holding at least one branch the user may see (all of them for company-wide roles)."""
+    q = select(Region).where(Region.company_id == user.company_id).order_by(Region.name)
+    branches = await _listable_branch_ids(s, user)
+    if branches is not None:
+        q = q.where(Region.id.in_(select(Branch.region_id).where(Branch.id.in_(branches))))
+    return (await s.execute(q)).scalars().all()
 
 
 @router.post("/regions", response_model=RegionOut, status_code=201)
@@ -111,7 +126,12 @@ async def patch_region(region_id: uuid.UUID, body: RegionPatch, admin: User = De
 # ---- Clusters ----
 @router.get("/clusters", response_model=list[ClusterOut])
 async def list_clusters(user: User = Depends(current_user), s: AsyncSession = Depends(get_session)):
-    return (await s.execute(select(Cluster).where(Cluster.company_id == user.company_id).order_by(Cluster.name))).scalars().all()
+    """The clusters holding at least one branch the user may see (all of them for company-wide roles)."""
+    q = select(Cluster).where(Cluster.company_id == user.company_id).order_by(Cluster.name)
+    branches = await _listable_branch_ids(s, user)
+    if branches is not None:
+        q = q.where(Cluster.id.in_(select(Branch.cluster_id).where(Branch.id.in_(branches))))
+    return (await s.execute(q)).scalars().all()
 
 
 @router.post("/clusters", response_model=ClusterOut, status_code=201)
@@ -160,11 +180,10 @@ async def list_branches(status: str | None = None, user: User = Depends(current_
     q = select(Branch).where(Branch.company_id == user.company_id).order_by(Branch.name)
     if status:
         q = q.where(Branch.status == status)
-    # Callers see every branch name (entries on their list come from any branch); others see their scope.
-    if not has_perm(user.role, "calls.work"):
-        visible = await visible_branch_ids(s, user)
-        if visible is not None:
-            q = q.where(Branch.id.in_(visible))
+    # Each user sees the branches of their scope; a caller only those of the entries on their own list.
+    branches = await _listable_branch_ids(s, user)
+    if branches is not None:
+        q = q.where(Branch.id.in_(branches))
     return (await s.execute(q)).scalars().all()
 
 
@@ -244,11 +263,21 @@ async def list_employees(
     user: User = Depends(require_any_perm("users.manage", "team.read", "calls.manage", "reference.import")),
     s: AsyncSession = Depends(get_session),
 ):
-    company_wide = any(has_perm(user.role, p) for p in ("users.manage", "calls.manage", "reference.import"))
-    base = select(User).where(User.company_id == user.company_id if company_wide else await user_scope(s, user))
+    # Admin and HR (roster import) see the whole roster; the call-centre lead sees the call-centre staff only (to
+    # allocate work); managers see the people of their branches.
+    full_roster = any(has_perm(user.role, p) for p in ("users.manage", "reference.import"))
+    if full_roster:
+        base = select(User).where(User.company_id == user.company_id)
+    elif has_perm(user.role, "calls.manage"):
+        base = select(User).where(User.company_id == user.company_id, User.role.in_(CALL_CENTRE_ROLES))
+    else:
+        base = select(User).where(await user_scope(s, user))
     if q:
         like = f"%{q}%"
-        base = base.where(or_(User.full_name.ilike(like), User.email.ilike(like), User.employee_code.ilike(like)))
+        by = [User.full_name.ilike(like), User.employee_code.ilike(like)]
+        if has_perm(user.role, "users.manage"):
+            by.append(User.email.ilike(like))  # only those who may see e-mail addresses can search by them
+        base = base.where(or_(*by))
     if branch_id:
         base = base.where(User.branch_id == branch_id)
     if role:
@@ -261,11 +290,13 @@ async def list_employees(
     for uid, bid in (await s.execute(select(UserBranchAssignment.user_id, UserBranchAssignment.branch_id)
                                      .where(UserBranchAssignment.user_id.in_([r.id for r in rows])))).all():
         assignments.setdefault(uid, []).append(bid)
+    # Contact details and account flags are for the people who manage accounts.
+    hide = None if has_perm(user.role, "users.manage") else {"email": None, "must_change_password": False}
     items = []
     for r in rows:
         out = UserOut.model_validate(r)
         out.branch_ids = assignments.get(r.id, [])
-        items.append(out)
+        items.append(out if hide is None else out.model_copy(update=hide))
     return {"items": items, "total": total, "page": page, "page_size": page_size}
 
 

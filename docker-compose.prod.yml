@@ -41,11 +41,18 @@ services:
       GOOGLE_DOCUMENTAI_LOCATION: ${GOOGLE_DOCUMENTAI_LOCATION:-us}
       GOOGLE_DOCUMENTAI_PROCESSOR_ID: ${GOOGLE_DOCUMENTAI_PROCESSOR_ID:-}
       GOOGLE_DOCUMENTAI_ID_PROCESSOR_ID: ${GOOGLE_DOCUMENTAI_ID_PROCESSOR_ID:-}
-      # Set to /app/secrets/<your-key-file>.json, and drop that same file in ./backend/secrets/
-      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
       SUMMARIZE_DOCUMENTS: ${SUMMARIZE_DOCUMENTS:-false}
       VERTEX_AI_LOCATION: ${VERTEX_AI_LOCATION:-us-central1}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      DOCUMENT_GEMINI_MODEL: ${DOCUMENT_GEMINI_MODEL:-gemini-2.5-flash}
+      # voice recordings (off until all are set and `python -m app.recordings_check` passes; see docs/voice-autofill.md)
+      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+      SPEECH_LOCATION: ${SPEECH_LOCATION:-}
+      SPEECH_MODEL: ${SPEECH_MODEL:-chirp_3}
+      GEMINI_LOCATION: ${GEMINI_LOCATION:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
+      PROCESSING_ALLOWED_LOCATIONS: ${PROCESSING_ALLOWED_LOCATIONS:-}
+      # Shared service-account key file for Document AI, Speech-to-Text and Vertex AI/Gemini (one key, multiple roles)
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp/gcp-sa.json
       CORS_ORIGINS: ${PUBLIC_ORIGIN:-}
       # The backend is reachable only from the proxy on the compose network, so trust its X-Forwarded-For:
       # the login rate limiter then sees real client IPs instead of the proxy's.
@@ -55,7 +62,7 @@ services:
         condition: service_healthy
     volumes:
       - storage:/data/storage
-      - ./backend/secrets:/app/secrets:ro
+      - ./secrets:/run/secrets/gcp:ro
     expose:
       - "8000"
 

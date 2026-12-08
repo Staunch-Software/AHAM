@@ -28,3 +28,5 @@ Thumbs.db
 key.properties
 local.properties
 mobile/dist-apk/
+# Google service-account keys (voice recordings): never committed
+secrets/

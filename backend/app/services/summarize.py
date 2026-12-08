@@ -23,5 +23,5 @@ def summarize_text(text: str, category: str) -> str | None:
         "dates). If the text is too garbled to make sense of, say so briefly instead of guessing.\n\n"
         f"{text[:MAX_INPUT_CHARS]}"
     )
-    response = _client().models.generate_content(model=s.gemini_model, contents=prompt)
+    response = _client().models.generate_content(model=s.document_gemini_model, contents=prompt)
     return (response.text or "").strip() or None

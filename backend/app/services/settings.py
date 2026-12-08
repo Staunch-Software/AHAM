@@ -51,6 +51,16 @@ class SankalpSettings(BaseModel):
     call_languages: list[str] = ["Telugu", "Tamil", "Kannada", "Malayalam", "Hindi", "English"]
     # Daily selection run: "HH:MM" in the company time zone, or None to run it only from the call-centre portal.
     auto_selection_time: str | None = Field(None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    # Voice recordings (lender policy; both off by default, so the app looks as before). A customer conversation is
+    # recorded only after the customer agrees to the notice below; dictation is the agent's own note after the visit.
+    recording_conversation_enabled: bool = False
+    recording_dictation_enabled: bool = False
+    recording_consent_notice: str = Field(
+        "With your permission we will record this conversation only to fill in the meeting form correctly. "
+        "The recording is used only for this purpose and is deleted after processing.",
+        min_length=20, max_length=2000)
+    recording_consent_notice_version: str = Field("v1", min_length=1, max_length=40)
+    recording_audio_retention_days: int = Field(30, ge=1, le=365)  # the server deletes the audio after this
     # ---- [Aham to decide] (defaults = today's behaviour) ----
     same_day_calling: bool = False  # 5.2: entries are called from the next day
     duplicate_tcs_rule: Literal["latest", "first"] = "latest"  # 11.1: which register row wins for a repeated TCS ID

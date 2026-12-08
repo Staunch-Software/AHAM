@@ -1,5 +1,6 @@
 import hashlib
 import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -36,7 +37,9 @@ def unusable_password_hash() -> str:
     return UNUSABLE_PASSWORD
 
 
-def create_access_token(user_id: str, company_id: str, role: str, portal: str) -> str:
+def create_access_token(user_id: str, company_id: str, role: str, portal: str, session_id: str) -> str:
+    """A short-lived access token bound to one sign-in session (`sid`): when that session ends (sign-out, password
+    change, deactivation) the token stops working at once, not when it expires. `jti` identifies the token itself."""
     s = get_settings()
     now = datetime.now(timezone.utc)
     payload = {
@@ -44,6 +47,8 @@ def create_access_token(user_id: str, company_id: str, role: str, portal: str) -
         "cid": company_id,
         "role": role,
         "portal": portal,
+        "sid": session_id,
+        "jti": uuid.uuid4().hex,
         "iat": now,
         "exp": now + timedelta(minutes=s.access_token_minutes),
     }

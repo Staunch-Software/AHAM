@@ -5,6 +5,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         tesseract-ocr tesseract-ocr-hin tesseract-ocr-tel tesseract-ocr-kan \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# ffmpeg converts the phone's M4A/AAC recordings to WAV for Speech-to-Text
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ /app/

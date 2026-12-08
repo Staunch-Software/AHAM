@@ -31,11 +31,11 @@ services:
       GOOGLE_DOCUMENTAI_LOCATION: ${GOOGLE_DOCUMENTAI_LOCATION:-us}
       GOOGLE_DOCUMENTAI_PROCESSOR_ID: ${GOOGLE_DOCUMENTAI_PROCESSOR_ID:-}
       GOOGLE_DOCUMENTAI_ID_PROCESSOR_ID: ${GOOGLE_DOCUMENTAI_ID_PROCESSOR_ID:-}
-      # Set to /app/secrets/<your-key-file>.json in .env, and drop that same file in ./backend/secrets/
-      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
       SUMMARIZE_DOCUMENTS: ${SUMMARIZE_DOCUMENTS:-false}
       VERTEX_AI_LOCATION: ${VERTEX_AI_LOCATION:-us-central1}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      DOCUMENT_GEMINI_MODEL: ${DOCUMENT_GEMINI_MODEL:-gemini-2.5-flash}
+      # voice recordings: the service-account key file lives in ./secrets (git-ignored), read-only in the container
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp/gcp-sa.json
     depends_on:
       db:
         condition: service_healthy
@@ -45,7 +45,7 @@ services:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
       - storage:/data/storage
-      - ./backend/secrets:/app/secrets:ro
+      - ./secrets:/run/secrets/gcp:ro
 
 volumes:
   pgdata:
