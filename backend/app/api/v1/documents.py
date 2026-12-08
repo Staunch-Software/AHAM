@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import logging
 import uuid
 from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
@@ -11,8 +12,10 @@ from app.core.config import get_settings
 from app.core.db import get_session
 from app.models.documents import EntryDocument
 from app.models.org import User
+from app.services.document_text import extract
 from app.storage.base import get_storage, key_prefix, region_branch_segments, sign_document_url, verify_document_sig
 
+log = logging.getLogger("fieldsync.documents")
 router = APIRouter(tags=["documents"])
 
 
@@ -30,6 +33,10 @@ def _doc_dict(d: EntryDocument, uploader_name: str | None = None) -> dict:
         "uploaded_by": str(d.uploaded_by),
         "uploaded_by_name": uploader_name,
         "url": sign_document_url(str(d.id)),
+        "ocr_text": d.ocr_text,
+        "ocr_engine": d.ocr_engine,
+        "ocr_confidence": d.ocr_confidence,
+        "summary": d.summary,
     }
 
 
@@ -80,18 +87,30 @@ async def _create_document(
 
     get_storage().put(storage_key, content)
 
+    clean_category = category.lower().strip()
+    extracted: dict = {}
+    try:
+        extracted = extract(content, mime or "application/octet-stream", clean_category)
+    except Exception:
+        log.exception("OCR/summarize failed for document %s (entry %s); stored without extracted text", doc_id, entry.id)
+
     doc = EntryDocument(
         id=doc_id,
         company_id=user.company_id,
         entry_id=entry.id,
         uploaded_by=user.id,
-        category=category.lower().strip(),
+        category=clean_category,
         sub_type=sub_type.strip() if sub_type else None,
         file_name=clean_filename,
         mime_type=mime or "application/octet-stream",
         size_bytes=len(content),
         storage_key=storage_key,
         notes=notes.strip() if notes else None,
+        ocr_text=extracted.get("ocr_text"),
+        ocr_engine=extracted.get("ocr_engine"),
+        ocr_confidence=extracted.get("ocr_confidence"),
+        ocr_processed_at=datetime.now(timezone.utc) if extracted else None,
+        summary=extracted.get("summary"),
     )
     session.add(doc)
     await session.commit()

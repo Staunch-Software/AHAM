@@ -26,6 +26,16 @@ services:
       GEOCODER: ${GEOCODER:-nominatim}
       GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-FieldSync/0.1 (dev)}
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      OCR_ENGINE: ${OCR_ENGINE:-tesseract}
+      GOOGLE_CLOUD_PROJECT_ID: ${GOOGLE_CLOUD_PROJECT_ID:-}
+      GOOGLE_DOCUMENTAI_LOCATION: ${GOOGLE_DOCUMENTAI_LOCATION:-us}
+      GOOGLE_DOCUMENTAI_PROCESSOR_ID: ${GOOGLE_DOCUMENTAI_PROCESSOR_ID:-}
+      GOOGLE_DOCUMENTAI_ID_PROCESSOR_ID: ${GOOGLE_DOCUMENTAI_ID_PROCESSOR_ID:-}
+      # Set to /app/secrets/<your-key-file>.json in .env, and drop that same file in ./backend/secrets/
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+      SUMMARIZE_DOCUMENTS: ${SUMMARIZE_DOCUMENTS:-false}
+      VERTEX_AI_LOCATION: ${VERTEX_AI_LOCATION:-us-central1}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
     depends_on:
       db:
         condition: service_healthy
@@ -35,6 +45,7 @@ services:
       - ./backend/app:/app/app
       - ./backend/alembic:/app/alembic
       - storage:/data/storage
+      - ./backend/secrets:/app/secrets:ro
 
 volumes:
   pgdata:

@@ -36,6 +36,16 @@ services:
       GEOCODER: ${GEOCODER:-nominatim}
       GEOCODER_USER_AGENT: ${GEOCODER_USER_AGENT:-}
       GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      OCR_ENGINE: ${OCR_ENGINE:-tesseract}
+      GOOGLE_CLOUD_PROJECT_ID: ${GOOGLE_CLOUD_PROJECT_ID:-}
+      GOOGLE_DOCUMENTAI_LOCATION: ${GOOGLE_DOCUMENTAI_LOCATION:-us}
+      GOOGLE_DOCUMENTAI_PROCESSOR_ID: ${GOOGLE_DOCUMENTAI_PROCESSOR_ID:-}
+      GOOGLE_DOCUMENTAI_ID_PROCESSOR_ID: ${GOOGLE_DOCUMENTAI_ID_PROCESSOR_ID:-}
+      # Set to /app/secrets/<your-key-file>.json, and drop that same file in ./backend/secrets/
+      GOOGLE_APPLICATION_CREDENTIALS: ${GOOGLE_APPLICATION_CREDENTIALS:-}
+      SUMMARIZE_DOCUMENTS: ${SUMMARIZE_DOCUMENTS:-false}
+      VERTEX_AI_LOCATION: ${VERTEX_AI_LOCATION:-us-central1}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
       CORS_ORIGINS: ${PUBLIC_ORIGIN:-}
       # The backend is reachable only from the proxy on the compose network, so trust its X-Forwarded-For:
       # the login rate limiter then sees real client IPs instead of the proxy's.
@@ -45,6 +55,7 @@ services:
         condition: service_healthy
     volumes:
       - storage:/data/storage
+      - ./backend/secrets:/app/secrets:ro
     expose:
       - "8000"
 

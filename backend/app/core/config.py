@@ -22,6 +22,21 @@ class Settings(BaseSettings):
     s3_use_ssl: bool = True
     file_url_secret: str = "dev-only-file-secret"
     file_url_ttl_seconds: int = 300
+    tesseract_cmd: str = "tesseract"
+    ocr_languages: str = "eng+hin+tel+kan"
+    # OCR engine for attached documents. tesseract = local, free, lower accuracy on scans/handwriting.
+    # google_documentai = Google Cloud Document AI; needs the GOOGLE_* values below plus a service-account key
+    # (GOOGLE_APPLICATION_CREDENTIALS, read directly by the Google client library, not by this app).
+    ocr_engine: str = "tesseract"
+    google_cloud_project_id: str = ""
+    google_documentai_location: str = "us"
+    google_documentai_processor_id: str = ""  # general "Document OCR" processor
+    google_documentai_id_processor_id: str = ""  # optional: pretrained "Identity Document OCR", used for kyc docs
+    # Summarize each document's extracted text with Gemini on Vertex AI (reuses the GOOGLE_CLOUD_PROJECT_ID
+    # and service-account credentials above, so no separate API key).
+    summarize_documents: bool = False
+    vertex_ai_location: str = "us-central1"
+    gemini_model: str = "gemini-2.5-flash"
     max_upload_bytes: int = 15 * 1024 * 1024
     cors_origins: str = "http://localhost:5173"
     # Place names for coordinates. nominatim = free OpenStreetMap lookup (light use only: usage policy applies,
@@ -42,6 +57,12 @@ class Settings(BaseSettings):
                 raise ValueError(f"APP_ENV={self.app_env}: set strong (>=32 char) values for {', '.join(weak)}")
         if self.geocoder not in ("nominatim", "google", "none"):
             raise ValueError("GEOCODER must be nominatim, google or none")
+        if self.ocr_engine not in ("tesseract", "google_documentai"):
+            raise ValueError("OCR_ENGINE must be tesseract or google_documentai")
+        if self.ocr_engine == "google_documentai" and not (self.google_cloud_project_id and self.google_documentai_processor_id):
+            raise ValueError("OCR_ENGINE=google_documentai requires GOOGLE_CLOUD_PROJECT_ID and GOOGLE_DOCUMENTAI_PROCESSOR_ID")
+        if self.summarize_documents and not self.google_cloud_project_id:
+            raise ValueError("SUMMARIZE_DOCUMENTS=true requires GOOGLE_CLOUD_PROJECT_ID (Vertex AI runs in the same GCP project)")
         if self.geocoder == "google" and not self.google_maps_api_key:
             raise ValueError("GEOCODER=google requires GOOGLE_MAPS_API_KEY")
         if self.geocoder == "nominatim" and self.app_env != "development" and (

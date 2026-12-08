@@ -15,6 +15,7 @@ build/
 backups/
 
 .env.local
+backend/secrets/
 
 # editors, operating system, local build products and signing material
 .idea/

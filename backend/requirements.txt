@@ -17,3 +17,7 @@ pytest-asyncio==1.4.0
 httpx==0.28.1
 tzdata==2025.2
 boto3==1.44.7
+pytesseract==0.3.13
+pypdfium2==5.15.2
+google-cloud-documentai==3.6.0
+google-genai==1.47.0

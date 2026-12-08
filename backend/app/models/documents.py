@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from sqlalchemy import BigInteger, DateTime, ForeignKey, String, Text, func
+from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 from app.core.db import Base
@@ -25,3 +25,11 @@ class EntryDocument(Base):
     storage_key: Mapped[str] = mapped_column(String(500))
     notes: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _ts(server_default=func.now())
+
+    # Set by app.services.document_text, best-effort, after the file is stored. Null until OCR has run,
+    # or forever for a mime type OCR doesn't apply to.
+    ocr_text: Mapped[str | None] = mapped_column(Text)
+    ocr_engine: Mapped[str | None] = mapped_column(String(30))
+    ocr_confidence: Mapped[float | None] = mapped_column(Float)
+    ocr_processed_at: Mapped[datetime | None] = _ts()
+    summary: Mapped[str | None] = mapped_column(Text)
