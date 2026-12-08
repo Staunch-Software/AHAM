@@ -6,12 +6,12 @@
  * decisions are kept in the draft, so they survive the app closing. A result for a draft that was already
  * submitted is never applied.
  */
-export type FieldId = 'person_name' | 'phone' | 'description'
-export type DraftField = 'name' | 'phone' | 'description'
+export type FieldId = 'person_name' | 'phone' | 'purpose' | 'description'
+export type DraftField = 'name' | 'phone' | 'purpose' | 'description'
 export type Decision = 'accepted' | 'edited' | 'skipped'
 
 /** The form field each suggestion fills (the server's stable field id -> the draft's key). */
-export const DRAFT_FIELD: Record<FieldId, DraftField> = { person_name: 'name', phone: 'phone', description: 'description' }
+export const DRAFT_FIELD: Record<FieldId, DraftField> = { person_name: 'name', phone: 'phone', purpose: 'purpose', description: 'description' }
 
 export interface Suggestion {
   field_id: FieldId

@@ -70,7 +70,9 @@ def check_locale(label: str, locale: str, text: str, providers, samples: Path | 
     words = len(result.transcript.split())
     ok = words > 0 and number_ok
     print(f"  {label:<14} {'PASS' if ok else 'FAIL'}  transcript {words} words · number {'found' if number_ok else 'NOT found'}"
-          f" · name {'found' if name_ok else 'not found (check the transliteration)'}")
+          f" · name {'found' if name_ok else 'not found (check the transliteration)'}"
+          f" · purpose {'found' if got.get('purpose') else 'not found'}"
+          f" · discussion {len((got.get('description') or '').split())} words")
     return ok
 
 

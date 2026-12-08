@@ -63,7 +63,9 @@ class SankalpEntry(Base):
     person_name: Mapped[str] = mapped_column(String(200))
     phone: Mapped[str] = mapped_column(String(10))  # cleaned, always valid ([6-9]\d{9})
     phone_raw: Mapped[str] = mapped_column(String(50))
-    description: Mapped[str] = mapped_column(Text)
+    # Purpose of visit: one line (app 1.6.0 on). None for entries from older apps and bulk uploads without it.
+    purpose: Mapped[str | None] = mapped_column(String(150))
+    description: Mapped[str] = mapped_column(Text)  # the meeting discussion
     keka_photo_time: Mapped[time | None] = mapped_column(Time)
     # When and where (device-reported at the Submit press)
     submitted_at_device: Mapped[datetime] = _ts()

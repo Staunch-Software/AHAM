@@ -38,7 +38,7 @@ async def test_detail_has_customer_basics_and_documents_only(client, tenant_a, c
     body = r.json()
     assert set(body) == {"entry", "photos"}
     assert set(body["entry"]) == {"id", "entry_code", "entry_date", "category_label", "cp_subtype_label",
-                                  "person_name", "phone", "description", "branch_name", "so_name"}
+                                  "person_name", "phone", "purpose", "description", "branch_name", "so_name"}
     assert body["photos"] == []
 
     docs = await client.get(f"/api/v1/entries/{eid}/documents", headers=await f("dv1"))

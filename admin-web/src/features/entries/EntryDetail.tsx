@@ -93,7 +93,13 @@ export default function EntryDetail() {
             ['Category', e.category_label], ['CP sub-type', e.cp_subtype_label],
             ['Mobile (as typed)', e.phone_raw], ['Keka photo time', e.keka_photo_time?.slice(0, 5)],
           ]} />
-          <div className="mt-4 rounded-xl bg-slate-50 p-3 text-sm text-slate-700">{e.description}</div>
+          {e.purpose && (
+            <p className="mt-4 text-sm"><span className="font-semibold text-slate-500">Purpose of visit: </span><span className="text-slate-800">{e.purpose}</span></p>
+          )}
+          <div className="mt-3 rounded-xl bg-slate-50 p-3 text-sm text-slate-700 whitespace-pre-line">
+            <span className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-500">Meeting discussion</span>
+            {e.description}
+          </div>
         </Section>
 
         <Section title="When and where" icon={<MapPin size={18} />}>

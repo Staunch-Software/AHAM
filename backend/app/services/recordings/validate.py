@@ -31,6 +31,24 @@ def numbers_in(text: str) -> set[str]:
     return found
 
 
+def clip(value: str, max_len: int) -> str:
+    """Shortens a long text to max_len: at the end of a sentence when one ends in its second half, else at a word."""
+    if len(value) <= max_len:
+        return value
+    cut = value[:max_len]
+    end = max(cut.rfind(". "), cut.rfind(".\n"))
+    if end >= max_len // 2:
+        return cut[: end + 1]
+    space = cut.rfind(" ")
+    return (cut[:space] if space >= max_len // 2 else cut).rstrip()
+
+
+def nothing_backed(items: list[dict]) -> bool:
+    """No field could be kept because no quoted excerpt is in the transcript. Seen with Gemini when it garbles the
+    quoted words of a non-Latin script (Malayalam) although the values are right; asking once more usually helps."""
+    return not any(x["status"] == "suggested" for x in items) and any(x["reason"] == "unsupported" for x in items)
+
+
 def _blank(field_id: str, label: str, reason: str) -> dict:
     return {"field_id": field_id, "label": label, "value": None, "excerpt": None, "status": "blank",
             "reason": reason, "needs_check": False}
@@ -99,8 +117,8 @@ def validate_suggestions(raw: Any, transcript: str, form_version: str) -> list[d
             if _DIGITS.search(value) or len(value) > spec.max_len:
                 out.append(_blank(fid, spec.label, "invalid"))
                 continue
-        elif len(value) > spec.max_len:
-            value = value[: spec.max_len].rstrip()
+        else:
+            value = clip(value, spec.max_len)
         out.append({"field_id": fid, "label": spec.label, "value": value, "excerpt": excerpt[:500],
                     "status": "suggested", "reason": None, "needs_check": needs_check})
     return out

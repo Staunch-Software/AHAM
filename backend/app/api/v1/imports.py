@@ -368,13 +368,16 @@ ENTRY_COLUMNS = {
     "cp_subtype": ["cp sub type", "cp subtype", "sub type", "contact point type"],
     "name": ["name of person met", "person met", "name", "customer name", "person name"],
     "phone": ["mobile number", "mobile", "phone", "mobile whatsapp number", "whatsapp number", "customer mobile"],
-    "description": ["description", "remarks", "notes", "meeting notes"],
+    "purpose": ["purpose of visit", "purpose", "subject", "meeting purpose", "meeting subject"],  # optional
+    "description": ["description", "meeting discussion", "remarks", "notes", "meeting notes"],
     "keka": ["keka photo time", "keka time"],
 }
-TEMPLATES["entries"] = ("Emp ID,Date met,Time met,Category,CP sub-type,Name of person met,Mobile number,Description,Keka photo time\n"
-                        "AHFL01810,2026-11-05,10:30,Lead,,Ravi Teja,9876543210,Wants to buy a flat in Benz Circle,10:28\n"
+TEMPLATES["entries"] = ("Emp ID,Date met,Time met,Category,CP sub-type,Name of person met,Mobile number,Purpose of visit,"
+                        "Description,Keka photo time\n"
+                        "AHFL01810,2026-11-05,10:30,Lead,,Ravi Teja,9876543210,Home loan for a flat,"
+                        "Wants to buy a flat in Benz Circle,10:28\n"
                         "AHFL01810,2026-11-05,11:15,Contact Point,Other Hardware Shop,Sri Sai Hardware,9123456780,"
-                        "Hardware shop near the bus stand,\n")
+                        "Partner introduction,Hardware shop near the bus stand,\n")
 
 
 @router.post("/entries")
@@ -464,6 +467,7 @@ async def import_entries(
         phone = clean_phone(raw_phone)
         if not is_valid_phone(phone):
             err("phone", raw_phone, "Not a valid mobile number: 10 digits starting with 6, 7, 8 or 9 (+91 or 0 in front is fine)")
+        purpose = text(pick(row, ENTRY_COLUMNS["purpose"]), 150)  # optional column
         description = text(pick(row, ENTRY_COLUMNS["description"]), 2000)
         if not description:
             err("description", "", "Description is empty. Write a short note of the meeting")
@@ -490,7 +494,7 @@ async def import_entries(
             errors.append(row_error(n, col["phone"], raw_phone, lead["message"], emp_code=code))
             continue
         ready.append({"so": so, "category": category, "subtype": subtype, "name": name, "phone": phone, "raw": raw_phone,
-                      "description": description, "keka": keka, "met": met, "idem": idem, "row": n})
+                      "purpose": purpose, "description": description, "keka": keka, "met": met, "idem": idem, "row": n})
     summary = {"rows": len(rows), "new_entries": len(ready), "already_uploaded": already, "errors": len({e["row"] for e in errors})}
     if dry_run:
         return {"dry_run": True, "summary": summary, "errors": errors[:1000]}
@@ -503,7 +507,7 @@ async def import_entries(
                             phone_raw=r["raw"], description=r["description"], keka_photo_time=r["keka"], submitted_at=r["met"],
                             tz_offset=int(r["met"].utcoffset().total_seconds() // 60), received=now, idempotency_key=r["idem"],
                             client_entry_id=f"{batch.id}:{r['row']}", req_hash=r["idem"], location=EntryLocation(),
-                            source="import", import_batch_id=batch.id)
+                            source="import", import_batch_id=batch.id, purpose=r["purpose"])
         e.location_status = "bulk_upload"
         await s.flush()
         s.add(EntryEvent(entry_id=e.id, company_id=cid, kind="created", actor_id=user.id,

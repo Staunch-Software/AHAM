@@ -1,5 +1,5 @@
 import * as Crypto from 'expo-crypto'
-import { router } from 'expo-router'
+import { router, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Header } from '@/components/Header'
@@ -7,10 +7,11 @@ import { NO_VOICE, VoiceCard, type VoiceDraft } from '@/components/VoiceCard'
 import { Banner, Button, Card, Chip, Field, Icon, type IconName, Pill, Row, T } from '@/components/ui'
 import { api, lastServerContact } from '@/lib/api'
 import { GPS_TIMEOUT_MS, MAX_PHOTOS } from '@/lib/config'
-import { kvGet, kvSet, saveEntry } from '@/lib/db'
+import { kvGet, kvSet, recordingsOfDraft, saveEntry } from '@/lib/db'
+import { discardTop, hasContent, leftAtText, putAside, restoreTop, type Unfinished } from '@/lib/drafts'
 import { type Fix, getFix } from '@/lib/location'
 import { CameraDenied, deletePhotoFile, type DraftPhoto, takePhoto } from '@/lib/photos'
-import type { RecordingPolicy } from '@/lib/recordings'
+import { deleteRecording, type RecordingPolicy } from '@/lib/recordings'
 import { useCached } from '@/lib/remote'
 import { CATEGORIES, type CategoryKey, cleanPhone, entryCode, istDate, kekaTime, phoneProblem } from '@/lib/rules'
 import { useSession } from '@/lib/session'
@@ -28,18 +29,26 @@ const ICONS: Record<CategoryKey, IconName> = {
  * voice recording made for this draft always belongs to this entry and to no other.
  */
 interface Draft {
-  draftId: string; category: CategoryKey | null; cpSubtype: string | null; name: string; phone: string; description: string; keka: string
+  draftId: string; category: CategoryKey | null; cpSubtype: string | null; name: string; phone: string; purpose: string
+  description: string; keka: string
   photos: DraftPhoto[]; voice: VoiceDraft; review: Review | null
 }
-const EMPTY: Draft = { draftId: '', category: null, cpSubtype: null, name: '', phone: '', description: '', keka: '', photos: [], voice: NO_VOICE, review: null }
+const EMPTY: Draft = {
+  draftId: '', category: null, cpSubtype: null, name: '', phone: '', purpose: '', description: '', keka: '', photos: [], voice: NO_VOICE,
+  review: null,
+}
 const freshDraft = (): Draft => ({ ...EMPTY, draftId: Crypto.randomUUID() })
+/** A draft saved by this or an older app version, with every field present. */
+const upgrade = (v: Partial<Draft>): Draft => ({ ...EMPTY, ...v, draftId: v.draftId || Crypto.randomUUID(), voice: { ...NO_VOICE, ...v.voice } })
 
 interface Saved { code: string; localId: string; fix: Fix; sent: boolean | null }
 
 export default function NewEntry() {
   const { me } = useSession()
   const draftKey = `draft:${me?.id}`
+  const asideKey = `unfinished:${me?.id}`
   const [d, setD] = useState<Draft>(freshDraft)
+  const [unfinished, setUnfinished] = useState<Unfinished<Draft>[]>([])
   const [touched, setTouched] = useState(false)
   const [saving, setSaving] = useState(false)
   const [snapping, setSnapping] = useState(false)
@@ -48,16 +57,52 @@ export default function NewEntry() {
   const subtypes = useCached<{ id: string; label: string }[]>('cp_subtypes', '/cp-subtypes/active')
   const policy = useCached<RecordingPolicy>('recording_policy', '/settings/public')
 
-  // The form survives the app being closed: the draft is kept on the phone (debounced).
+  // The form being filled is kept on the phone (debounced), so a call or the app closing loses nothing. Still, New
+  // entry always opens empty: a form left half-filled is put aside as 'unfinished' when the agent comes back to this
+  // screen or the app starts again, and the banner offers Restore or Discard.
   useEffect(() => {
-    kvGet<Draft>(draftKey).then((v) => { if (v) setD({ ...EMPTY, ...v, draftId: v.draftId || Crypto.randomUUID(), voice: { ...NO_VOICE, ...v.voice } }) })
-      .finally(() => { loaded.current = true })
-  }, [draftKey])
+    loaded.current = false
+    Promise.all([kvGet<Partial<Draft>>(draftKey), kvGet<Unfinished<Partial<Draft>>[]>(asideKey)]).then(([v, aside]) => {
+      loaded.current = true
+      let list = (aside ?? []).map((u) => ({ leftAt: u.leftAt, draft: upgrade(u.draft) }))
+      if (v) list = putAside(list, upgrade(v), Date.now())
+      setUnfinished(list)
+      setD(freshDraft())
+    }).catch(() => { loaded.current = true })
+  }, [draftKey, asideKey])
   useEffect(() => {
     if (!loaded.current) return
     const t = setTimeout(() => { kvSet(draftKey, d).catch(() => {}) }, 500)
     return () => clearTimeout(t)
   }, [d, draftKey])
+  useEffect(() => { if (loaded.current) kvSet(asideKey, unfinished).catch(() => {}) }, [unfinished, asideKey])
+  const latest = useRef(d)
+  useEffect(() => { latest.current = d }, [d])
+  useFocusEffect(useCallback(() => {
+    const cur = latest.current
+    if (!loaded.current || !hasContent(cur)) return
+    setUnfinished((l) => putAside(l, cur, Date.now()))
+    setD(freshDraft())
+    setTouched(false)
+  }, []))
+  const restore = () => {
+    const r = restoreTop(unfinished, d, Date.now())  // what is in the form now is put aside, not lost
+    if (!r) return
+    setD(r.draft)
+    setUnfinished(r.list)
+    setTouched(false)
+  }
+  const discard = () => Alert.alert('Discard the unfinished entry?',
+    'Its photos and voice recordings are deleted from this phone. This cannot be undone.', [
+      { text: 'Keep it', style: 'cancel' },
+      { text: 'Discard', style: 'destructive', onPress: async () => {
+        const r = discardTop(unfinished)
+        if (!r) return
+        setUnfinished(r.list)
+        r.discarded.photos.forEach((p) => deletePhotoFile(p.path))
+        for (const rec of await recordingsOfDraft(r.discarded.draftId).catch(() => [])) await deleteRecording(rec).catch(() => {})
+      } },
+    ])
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
   // A customer who is already a converted lead (TCS lead ID or login) is not entered again: checked here while
@@ -83,7 +128,8 @@ export default function NewEntry() {
     cpSubtype: d.category === 'contact_point' && !d.cpSubtype ? 'Choose the CP sub-type' : null,
     name: !d.name.trim() ? 'Enter the name of the person met' : null,
     phone: phoneProblem(d.phone) ?? alreadyLead,
-    description: !d.description.trim() ? 'Write a short description of the meeting' : null,
+    purpose: !d.purpose.trim() ? 'Write the purpose of the visit' : null,
+    description: !d.description.trim() ? 'Write what was discussed in the meeting' : null,
     keka: kekaError,
   }
   const valid = Object.values(errors).every((e) => !e)
@@ -115,7 +161,8 @@ export default function NewEntry() {
       const body = JSON.stringify({
         idempotency_key: Crypto.randomUUID(), client_entry_id: localId, category: d.category,
         cp_subtype_id: d.category === 'contact_point' ? d.cpSubtype : null,
-        person_name: d.name.trim(), phone: d.phone.trim(), description: d.description.trim(), keka_photo_time: kekaTime(d.keka),
+        person_name: d.name.trim(), phone: d.phone.trim(), purpose: d.purpose.trim(), description: d.description.trim(),
+        keka_photo_time: kekaTime(d.keka),
         photo_ids: d.photos.map((p) => p.id), submitted_at_device: submittedAt.toISOString(), device_tz_offset_min: -submittedAt.getTimezoneOffset(),
         device_clock_at_last_contact: lastContact,
         location: { latitude: fix.latitude, longitude: fix.longitude, accuracy_m: fix.accuracy_m, fix_at_device: fix.fix_at, status: fix.status },
@@ -139,6 +186,18 @@ export default function NewEntry() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <Header subtitle="One entry per person met" title="New entry" />
       <ScrollView contentContainerStyle={{ padding: 16, gap: 14, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
+        {unfinished[0] && (
+          <Card style={{ gap: 10 }}>
+            <Banner icon="history">
+              {`Unfinished entry${unfinished[0].draft.name.trim() ? `: ${unfinished[0].draft.name.trim()}` : ''}`}
+              {` · left at ${leftAtText(unfinished[0].leftAt)}${unfinished.length > 1 ? ` · ${unfinished.length - 1} more` : ''}`}
+            </Banner>
+            <Row style={{ gap: 10 }}>
+              <Button title="Restore" icon="restore" onPress={restore} style={{ flex: 1 }} testID="draft-restore" />
+              <Button title="Discard" icon="delete-outline" variant="secondary" onPress={discard} style={{ flex: 1 }} testID="draft-discard" />
+            </Row>
+          </Card>
+        )}
         <Card>
           <T tone="h2">Who did you meet?</T>
           <View style={st.chips} accessibilityRole="radiogroup">
@@ -159,7 +218,7 @@ export default function NewEntry() {
         </Card>
 
         {me && (
-          <VoiceCard ownerId={me.id} draftId={d.draftId} values={{ name: d.name, phone: d.phone, description: d.description }}
+          <VoiceCard ownerId={me.id} draftId={d.draftId} values={{ name: d.name, phone: d.phone, purpose: d.purpose, description: d.description }}
             review={d.review} voice={d.voice} policy={policy.data} setVoice={(v) => set('voice', v)}
             onDecide={(item, decision, recordingId, opts) => setD((x) => decide(x, item, decision, recordingId, opts))} />
         )}
@@ -170,8 +229,11 @@ export default function NewEntry() {
             error={d.phone.length >= 10 || touched ? errors.phone : null} testID="f-phone"
             hint={!errors.phone ? `Saved as ${cleaned.replace(/(\d{5})(\d{5})/, '$1 $2')}` : 'Only Indian mobile numbers (10 digits, starting 6-9)'}
             right={!errors.phone ? <Icon name="check-circle" color={C.green600} /> : null} />
-          <Field label="Short description of the meeting" value={d.description} onChangeText={(t) => set('description', t)} multiline
-            maxLength={2000} error={show('description')} testID="f-desc" placeholder="What was discussed, what they need" />
+          <Field label="Purpose of visit" value={d.purpose} onChangeText={(t) => set('purpose', t)} maxLength={150}
+            error={show('purpose')} testID="f-purpose" placeholder="For example: Home loan to build a new house" />
+          <Field label="Meeting discussion" value={d.description} onChangeText={(t) => set('description', t)} multiline
+            maxLength={2000} error={show('description')} testID="f-desc"
+            placeholder="What was discussed: needs, loan amount, property, documents, next steps" />
           <Field label="Keka photo time (optional)" value={d.keka} onChangeText={(t) => set('keka', t.replace(/[^0-9:]/g, ''))} keyboardType="numbers-and-punctuation"
             maxLength={5} placeholder="HH:MM" error={d.keka ? kekaError : null} hint="When your Keka attendance photo was taken" />
         </Card>

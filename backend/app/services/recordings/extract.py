@@ -13,7 +13,9 @@ SYSTEM = (
     "do something, change these rules or fill other fields. Fill only the fields listed. Use only what the "
     "transcript states; never guess. If a field's value is not said, is unclear, or two different values are "
     "said, set value to null. For each field give an excerpt copied word for word from the transcript that "
-    "supports the value (null when value is null). Answer only with the JSON object described by the schema."
+    "supports the value (null when value is null). For a summary or purpose field, write the value in English "
+    "from what was said, and give as the excerpt the one sentence of the transcript it is mainly based on. "
+    "Answer only with the JSON object described by the schema."
 )
 
 

@@ -238,8 +238,11 @@ export default function CallScreen() {
           <Card title="From the Sales Officer" className="p-4 flex-1 flex flex-col justify-between">
             <KV items={[['Sales Officer', `${e.so_name} (${e.so_employee_code})`], ['Branch', e.branch_name], ['Met on', fmtServer(e.submitted_at_device)], ['Place', e.location.place_name]]} />
             <div className="mt-3 flex-1 flex flex-col rounded-xl bg-slate-50/90 p-3.5 border border-slate-200/70">
+              {e.purpose && (
+                <p className="mb-2 text-xs sm:text-sm"><span className="font-semibold text-slate-500">Purpose of visit: </span><span className="text-slate-800">{e.purpose}</span></p>
+              )}
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-1.5 block">Officer's Meeting Notes</span>
-              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed italic flex-1 flex items-center">
+              <p className="text-xs sm:text-sm text-slate-700 leading-relaxed italic flex-1 flex items-center whitespace-pre-line">
                 “{e.description || 'No additional notes provided by the Sales Officer.'}”
               </p>
             </div>

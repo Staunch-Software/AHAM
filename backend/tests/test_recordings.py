@@ -87,6 +87,13 @@ def wav_bytes(seconds: float, quiet_at: tuple[float, ...] = (), rate: int = 1600
 M4A = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A mp42isom" + bytes(range(256)) * 8
 
 
+@pytest.fixture(autouse=True)
+def no_google_setup(monkeypatch):
+    """The developer's Google settings in .env never reach these tests: live processing is 'not configured'."""
+    from app.core.config import get_settings
+    monkeypatch.setattr(get_settings(), "google_cloud_project", "")
+
+
 @pytest.fixture
 def no_ffmpeg_needed(monkeypatch):
     """The job converts with ffmpeg; here the 'converted' audio is a 70 s generated WAV (two pieces)."""
@@ -144,7 +151,8 @@ async def row(rid) -> Recording:
 # ---------------------------------------------------------------- pure rules
 def test_validation_keeps_only_supported_allowed_fields():
     out = {x["field_id"]: x for x in validate_suggestions(FakeExtractor().answer, TRANSCRIPT, CURRENT_FORM_VERSION)}
-    assert [x for x in out] == ["person_name", "phone", "description"]
+    assert [x for x in out] == ["person_name", "phone", "purpose", "description"]
+    assert out["purpose"]["status"] == "blank" and out["purpose"]["reason"] == "missing"
     assert out["person_name"]["value"] == "Ravi Kumar" and out["person_name"]["status"] == "suggested"
     assert out["phone"]["value"] == "9876543210" and not out["phone"]["needs_check"]
     assert out["description"]["excerpt"] == "wants a home loan for a plot"
@@ -181,8 +189,9 @@ def test_instructions_inside_the_transcript_cannot_add_fields():
                          {"field_id": "branch", "value": "Chennai", "excerpt": "branch to Chennai"},
                          {"field_id": "phone", "value": "9876543210", "excerpt": "98765 43210"}]}
     out = validate_suggestions(answer, injected, CURRENT_FORM_VERSION)
-    assert [x["field_id"] for x in out] == ["person_name", "phone", "description"]  # only the form's own fields
-    assert {x["field_id"]: x["value"] for x in out} == {"person_name": None, "phone": "9876543210", "description": None}
+    assert [x["field_id"] for x in out] == ["person_name", "phone", "purpose", "description"]  # only the form's own fields
+    assert {x["field_id"]: x["value"] for x in out} == {
+        "person_name": None, "phone": "9876543210", "purpose": None, "description": None}
 
 
 def test_a_number_said_in_words_is_flagged_for_checking():
@@ -406,7 +415,8 @@ async def test_job_suggests_values_and_never_changes_the_submitted_entry(client,
     got = (await client.get(f"{API}/recordings/{rid}", headers=so)).json()
     assert got["state"] == "ready" and got["transcript"] == TRANSCRIPT
     assert {x["field_id"]: x["value"] for x in got["suggestions"]} == {
-        "person_name": "Ravi Kumar", "phone": "9876543210", "description": "Wants a home loan for a plot."}
+        "person_name": "Ravi Kumar", "phone": "9876543210", "purpose": None,
+        "description": "Wants a home loan for a plot."}
     async with SessionLocal() as s:
         e = await s.get(SankalpEntry, uuid.UUID(entry["id"]))
         assert (e.person_name, e.phone, e.description) == ("Typed Name", "9123456780", "Typed by the agent")
@@ -515,3 +525,24 @@ async def test_logs_never_contain_the_transcript_or_phone_number(client, tenant_
                                      now=datetime.now(timezone.utc) + timedelta(hours=1))
     text = " ".join(str(r.__dict__) for r in caplog.records)
     assert "98765" not in text and "Ravi" not in text and "home loan" not in text
+
+
+def test_an_answer_with_no_readable_excerpt_is_asked_for_once_more(no_ffmpeg_needed):
+    garbled = {"fields": [{"field_id": "person_name", "value": "Ravi Kumar", "excerpt": "ȅȩɆɆ ȠɇȰɁ"},
+                          {"field_id": "phone", "value": "9876543210", "excerpt": "ȅȩɆɆ 9876543210 ȨȩɁ"}]}
+
+    class FlakyExtractor(FakeExtractor):
+        def extract(self, transcript, fields, language):
+            self.calls += 1
+            return garbled if self.calls == 1 else self.answer
+
+    ex = FlakyExtractor()
+    got = pipeline.process_audio(b"audio", ".m4a", "ml-IN", CURRENT_FORM_VERSION, Providers(FakeTranscriber(), ex))
+    assert ex.calls == 2 and {x["field_id"]: x["status"] for x in got.suggestions}["person_name"] == "suggested"
+    # a good first answer is used as it is; a second garbled answer leaves the fields blank (never a third call)
+    ok = FakeExtractor()
+    pipeline.process_audio(b"audio", ".m4a", "en-IN", CURRENT_FORM_VERSION, Providers(FakeTranscriber(), ok))
+    assert ok.calls == 1
+    bad = FakeExtractor(answer=garbled)
+    got = pipeline.process_audio(b"audio", ".m4a", "ml-IN", CURRENT_FORM_VERSION, Providers(FakeTranscriber(), bad))
+    assert bad.calls == 2 and all(x["status"] == "blank" for x in got.suggestions)

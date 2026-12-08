@@ -229,7 +229,8 @@ export default function EntryScreen() {
       {/* Field Work & What You Recorded Card */}
       <Card style={{ gap: 6 }}>
         <T tone="h2">Meeting Details</T>
-        <KV k="Description" v={body?.description || server?.description} />
+        {(body?.purpose || server?.purpose) && <KV k="Purpose of visit" v={body?.purpose || server?.purpose} />}
+        <KV k="Meeting discussion" v={body?.description || server?.description} />
         {voice && <KV k="Voice note" v={voiceNoteText(voice)} />}
         {server?.cp_subtype_label && <KV k="CP sub-type" v={server.cp_subtype_label} />}
         {(body?.keka_photo_time || server?.keka_photo_time) && (

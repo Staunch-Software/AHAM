@@ -15,6 +15,7 @@ interface EntryDocDetail {
     cp_subtype_label: string | null
     person_name: string
     phone: string
+    purpose: string | null
     description: string | null
     branch_name: string | null
     so_name: string | null
@@ -50,6 +51,7 @@ export default function EntryDocumentDetail() {
           ['Mobile', e.phone],
           ['Category', e.cp_subtype_label ? `${e.category_label} · ${e.cp_subtype_label}` : e.category_label],
           ['Sales Officer', e.so_name],
+          ['Purpose of visit', e.purpose],
           ['Notes from the meeting', e.description],
         ]} />
       </Card>

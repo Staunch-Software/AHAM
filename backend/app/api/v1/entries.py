@@ -62,7 +62,9 @@ class EntryIn(BaseModel):
     cp_subtype_id: uuid.UUID | None = None
     person_name: str = Field(max_length=200)
     phone: str = Field(max_length=50)
-    description: str = Field(max_length=2000)
+    # Purpose of visit: one line. Asked by the app from 1.6.0; older apps don't send it.
+    purpose: str | None = Field(None, max_length=150)
+    description: str = Field(max_length=2000)  # the meeting discussion
     keka_photo_time: time | None = None
     photo_ids: list[uuid.UUID] = Field(default_factory=list, max_length=MAX_PHOTOS)
     # The moment Submit was pressed on the phone. An entry made offline keeps this time when it syncs later.
@@ -139,7 +141,8 @@ async def add_entry(s: AsyncSession, so: User, *, category: str, subtype: CpSubt
                     phone_raw: str, description: str, keka_photo_time: time | None, submitted_at: datetime,
                     tz_offset: int | None, received: datetime, idempotency_key: str, client_entry_id: str,
                     req_hash: str, location: EntryLocation, clock_at_last_contact: datetime | None = None,
-                    photo_count: int = 0, source: str = "app", import_batch_id: uuid.UUID | None = None) -> SankalpEntry:
+                    photo_count: int = 0, source: str = "app", import_batch_id: uuid.UUID | None = None,
+                    purpose: str | None = None) -> SankalpEntry:
     """A new entry for the SO from checked values (the phone app and the bulk upload). The Entry ID and the dates
     come from the Submit time; the SO's branch and spoke from the roster."""
     company = await s.get(Company, so.company_id)
@@ -164,7 +167,7 @@ async def add_entry(s: AsyncSession, so: User, *, category: str, subtype: CpSubt
         so_user_id=so.id, original_so_user_id=so.id, branch_id=so.branch_id, spoke=so.spoke,
         category=category, cp_subtype_id=subtype.id if subtype else None,
         cp_subtype_label=subtype.label if subtype else None,
-        person_name=name, phone=phone, phone_raw=phone_raw.strip()[:50], description=description,
+        person_name=name, phone=phone, phone_raw=phone_raw.strip()[:50], purpose=purpose, description=description,
         keka_photo_time=keka_photo_time,
         submitted_at_device=submitted_at, device_tz_offset_min=tz_offset,
         entry_date=d, count_date=calendar.count_date(d, holidays),
@@ -198,6 +201,7 @@ async def create_entry(body: EntryIn, user: User = Depends(require_perm("entries
         raise HTTPException(409, {"code": "no_branch", "message": "You are not on the roster of any branch. Ask HR to fix your roster record."})
     errors: list[dict] = []
     name, description = body.person_name.strip(), body.description.strip()
+    purpose = (body.purpose or "").strip() or None
     if not name:
         errors.append({"field": "person_name", "message": "Name of the person met is required"})
     if not description:
@@ -239,7 +243,8 @@ async def create_entry(body: EntryIn, user: User = Depends(require_perm("entries
                         description=description, keka_photo_time=body.keka_photo_time,
                         submitted_at=body.submitted_at_device, tz_offset=body.device_tz_offset_min, received=received,
                         idempotency_key=body.idempotency_key, client_entry_id=body.client_entry_id, req_hash=req_hash,
-                        location=loc, clock_at_last_contact=body.device_clock_at_last_contact, photo_count=len(photos))
+                        location=loc, clock_at_last_contact=body.device_clock_at_last_contact, photo_count=len(photos),
+                        purpose=purpose)
     try:
         await s.flush()
         entry_ref = "".join(c for c in e.entry_code if c.isalnum() or c in "-_")
@@ -448,7 +453,8 @@ async def get_entry(entry_id: uuid.UUID, user: User = Depends(require_perm("entr
                               .where(EntryEvent.entry_id == e.id).order_by(EntryEvent.created_at))).all()
     detail = {
         **entry_row(e, so, branch, region),
-        "description": e.description, "keka_photo_time": e.keka_photo_time, "phone_raw": e.phone_raw,
+        "purpose": e.purpose, "description": e.description, "keka_photo_time": e.keka_photo_time,
+        "phone_raw": e.phone_raw,
         "device_tz_offset_min": e.device_tz_offset_min, "spoke": e.spoke,
         "location": {"latitude": _f(e.latitude), "longitude": _f(e.longitude), "accuracy_m": _f(e.accuracy_m),
                      "fix_at_device": e.location_fix_at_device, "status": e.location_status,

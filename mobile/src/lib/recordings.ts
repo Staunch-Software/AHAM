@@ -7,7 +7,7 @@ import { insertConsent, insertRecording, type LocalRecording, removeRecordingRow
  * Voice recordings on the phone: the audio lives in app-private storage (Paths.document/recordings, not shared with
  * other apps and left out of phone backups), with its checksum, so the sync can upload it and the server can check it.
  */
-export const FORM_VERSION = 'sankalp-entry-1'
+export const FORM_VERSION = 'sankalp-entry-2'  // name, phone, purpose of visit, discussion
 export const MAX_RECORDING_MS = 10 * 60 * 1000 // the server's limit (RECORDING_MAX_SECONDS)
 
 export const LANGUAGES: { code: string; label: string }[] = [

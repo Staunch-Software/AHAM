@@ -2,10 +2,15 @@
 
 The Sales Officer can record **either** a customer conversation (only after the customer agrees to a notice) **or**
 their own dictation after the visit. The server transcribes it with Google Speech-to-Text V2 (`chirp_3`). Gemini
-(through Vertex AI) then suggests values for three fields of the meeting form. The SO accepts, edits or skips each
+(through Vertex AI) then suggests values for four fields of the meeting form. The SO accepts, edits or skips each
 suggestion. Nothing is filled in by itself, and the form never waits for a recording.
 
-**Both recording modes are off by default.** While they are off, the app looks exactly as it did before 1.5.0.
+**Both recording modes are off by default.** While they are off, the app has no Voice card; the form fields
+(including the *Purpose of visit* added in 1.6.0) are typed as usual.
+
+**New entry always opens empty (1.6.0).** A form left half-filled is not lost: when the SO comes back to New entry,
+or the app starts again, it is put aside, and a banner offers *Restore* (what is in the form then is put aside in
+its place) or *Discard* (its photos and recordings are deleted, after a confirmation).
 
 ## What it does, step by step
 
@@ -47,14 +52,43 @@ suggestion. Nothing is filled in by itself, and the form never waits for a recor
    - A result that arrives after Submit is marked *Arrived after submit – not applied*.
    - At `POST /entries`, the server only links the recording to the new entry (`recordings.entry_id`).
 
-Form version `sankalp-entry-1` has three fields: `person_name` (contact name), `phone` (the mobile number, which is
-also the WhatsApp number) and `description` (meeting description). It has no loan fields.
+## The form's fields
 
-## No bucket, and India only
+Form version `sankalp-entry-2` (app 1.6.0) has four fields. It has no loan fields.
+
+| Field id | On the form | What Gemini is asked for |
+|---|---|---|
+| `person_name` | Name of person met | The customer's full name, never the agent's |
+| `phone` | Mobile (WhatsApp) number | The 10-digit number, digits only |
+| `purpose` | Purpose of visit (required, up to 150 characters) | One English line, at most 12 words, like a subject line |
+| `description` | Meeting discussion (required, up to 2,000 characters) | A detailed English summary in plain sentences: needs, loan amount, work and income, property, existing loans, documents asked for, next steps, as far as each was said |
+
+- Recordings from app 1.5.0 keep form version `sankalp-entry-1` (name, phone, description), so a purpose is never
+  suggested for them. Their description is now also a detailed summary.
+- Every value still needs a quoted excerpt that is really in the transcript. For the purpose and the discussion the
+  excerpt is the sentence the value is mainly based on.
+- Gemini sometimes returns the quoted words of a non-Latin script garbled (seen with Malayalam) although the values
+  are right. When no field can be kept for that reason, the server asks Gemini once more and checks the new answer
+  the same way. It never asks a third time.
+- Long discussions are cut at 2,000 characters, at the end of a sentence.
+- `purpose` is a column of `sankalp_entries` (migration `c8e2f4a6b0d3`). Entries from older apps and bulk uploads
+  without a *Purpose of visit* column have none. The admin entry page, the call screen and the document viewer
+  show it; the call sheet puts it in front of the SO description.
+
+## No bucket, and only the approved regions
 
 - **No Cloud Storage bucket.** Google's `BatchRecognize` reads audio only from a bucket, so the server uses
   synchronous `Recognize` with the audio sent inline. Each request is limited to 1 minute of audio, so longer
   recordings are split on the server. `BatchRecognize` can be added later if a bucket is approved.
+- **Where it runs today (December 2026): speech in the US, Gemini in Mumbai.**
+  - Google refuses project `aham-517106` the speech models in India: `chirp_3`, `long` and `short` in `asia-south1`
+    (Mumbai) return *PermissionDenied … no longer generally available in region asia-south1*. `asia-southeast1`
+    (Singapore) gives the same answer, and `asia-south2` (Delhi) has no Speech-to-Text at all.
+  - `chirp_3` works in the `us` multi-region for all six locales, so speech runs there
+    (`SPEECH_LOCATION=us`). **The customer's audio is processed in the US**; the consent notice must say so.
+  - Gemini works in `asia-south1` and stays there (`GEMINI_LOCATION=asia-south1`), so the transcript is read in India.
+  - To move speech back to India later: ask Google to enable `chirp_3` in `asia-south1` for the project, then set
+    `SPEECH_LOCATION=asia-south1`, take `us` out of `PROCESSING_ALLOWED_LOCATIONS` and run the region check again.
 - **No fallback region.**
   - `SPEECH_LOCATION` and `GEMINI_LOCATION` have no default, and both must be listed in
     `PROCESSING_ALLOWED_LOCATIONS`.
@@ -67,11 +101,11 @@ also the WhatsApp number) and `description` (meeting description). It has no loa
 
 ```
 GOOGLE_CLOUD_PROJECT=your-project-id
-SPEECH_LOCATION=asia-south1
+SPEECH_LOCATION=us
 SPEECH_MODEL=chirp_3
 GEMINI_LOCATION=asia-south1
 GEMINI_MODEL=gemini-3.5-flash
-PROCESSING_ALLOWED_LOCATIONS=asia-south1
+PROCESSING_ALLOWED_LOCATIONS=asia-south1,us
 # optional limits
 MAX_RECORDING_BYTES=15728640
 RECORDING_MAX_SECONDS=600
@@ -89,13 +123,14 @@ RECORDING_MAX_SECONDS=600
    - **Vertex AI API** (`aiplatform.googleapis.com`);
    - **Cloud Text-to-Speech API** (`texttospeech.googleapis.com`). Only the check uses it, to make synthetic test
      audio.
-3. **IAM & Admin → Service accounts → Create**, for example `aham-voice`, and grant it:
-   - **Cloud Speech Client** (`roles/speech.client`). If the check reports a permission error at the Speech step,
-     use **Cloud Speech-to-Text Editor** (`roles/speech.editor`) instead.
-   - **Vertex AI User** (`roles/aiplatform.user`). The console may now call it *Agent Platform User*.
+3. **IAM & Admin → Service accounts → Create**, for example `aham-voice`. Then grant it the roles on the
+   **IAM & Admin → IAM** page (Grant access, with the service account's email as the new principal). The service
+   account's own *Permissions* tab is the wrong place: it lets others use the account and gives the account nothing.
+   - **Cloud Speech-to-Text Editor** (`roles/speech.editor`). *Cloud Speech Client* was not enough for the check's
+     region lookup (`speech.locations.get`).
+   - **Agent Platform User** (`roles/aiplatform.user`), formerly called *Vertex AI User*, for Gemini.
 
-   *These role names come from general knowledge. Google's access-control pages could not be read while this was
-   written. The check below tells you if a permission is missing.*
+   The check below tells you if a permission is missing.
 4. On the service account, go to **Keys → Add key → JSON**. Save the file as `secrets/gcp-sa.json` in the repository
    folder (`C:\Staunch\AHAM\AHAM\secrets\gcp-sa.json`). Never paste it in chat, email or code, and never commit it.
 5. Put the settings above in `.env` and restart: `docker compose -p aham up -d --build backend`.
@@ -122,6 +157,18 @@ docker compose -p aham exec backend python -m app.recordings_check --samples /pa
   what switches live processing on, for that location and those models only. Changing a location or a model in
   `.env` switches it off again until the check passes for the new values.
 
+## Cost and speed (measured December 2026)
+
+- **Cost.** Google's price page lists one price for Speech-to-Text V2 standard recognition in every region:
+  **$0.016 per minute** for the first 500,000 minutes a month, billed per second. V2 has no free minutes. A 3-minute
+  recording costs about $0.05, and the 10-minute limit about $0.16. Gemini is billed separately and did not change.
+  Google's *dynamic batch* is $0.003 a minute but needs `BatchRecognize`, and so a bucket.
+- **Speed, from an office PC in India.** One request takes about 0.6 s to Mumbai and 1.8 s to the US. Transcribing
+  48 seconds of speech in the US took about 13 s (the very first call of a run took 63 s, within the 120 s request
+  limit). The pieces of a recording are sent one after another, so a 3-minute recording is ready to review in about
+  a minute and a 10-minute one in about 2½ minutes. The distance to the US adds about 5–15 s of that.
+- **Quality** is the same model (`chirp_3`) wherever it runs.
+
 ## Database
 
 Migration `f6a8c2e4b0d1_voice_recordings` (after `e5f7b1d3a9c8`) adds three tables:
@@ -147,8 +194,9 @@ The backend runs migrations on start. On the phone, the SQLite database moves to
 
 | Where | Command | What it covers |
 |---|---|---|
-| backend | `backend/.venv/Scripts/python.exe -m pytest tests/test_recordings.py` | Consent and policy; upload limits, resume and checksum; isolation between companies and SOs; the job (success, back-off, `needs_action`, `unavailable`, lease recovery, stale results, delete during processing); validation (excerpt, phone, two numbers, unknown fields, prompt injection, bad JSON); entry link and late results; retention; no data in logs; WAV split and ffmpeg conversion |
-| mobile | `cd mobile && npx jest` | `recordingEngine.test.ts`: consent first, a declined consent sends no audio, resume after restart, offset correction, idempotent retry (one job), late result, refused, signed out, deletes. `suggestions.test.ts`: Accept, Edit and Skip, confirmation before replacing, protection of fields typed later, same value, results only for their own draft and never after submit |
+| backend | `backend/.venv/Scripts/python.exe -m pytest tests/test_recordings.py` | Consent and policy; upload limits, resume and checksum; isolation between companies and SOs; the job (success, back-off, `needs_action`, `unavailable`, lease recovery, stale results, delete during processing); validation (excerpt, phone, two numbers, unknown fields, prompt injection, bad JSON); one more Gemini answer when no excerpt can be read; entry link and late results; retention; no data in logs; WAV split and ffmpeg conversion |
+| backend | `backend/.venv/Scripts/python.exe -m pytest tests/test_entry_purpose.py` | Purpose of visit saved and shown; older apps without it; 150-character limit; bulk upload column; form version 2 fields; purpose and discussion checked like the others; long discussion cut at a sentence |
+| mobile | `cd mobile && npx jest` | `recordingEngine.test.ts`: consent first, a declined consent sends no audio, resume after restart, offset correction, idempotent retry (one job), late result, refused, signed out, deletes. `suggestions.test.ts`: Accept, Edit and Skip, confirmation before replacing, protection of fields typed later, same value, results only for their own draft and never after submit; the purpose of visit fills in like the others. `drafts.test.ts`: New entry opens empty, an unfinished form is put aside once, Restore keeps what was in the form, Discard |
 | admin web | `cd admin-web && npx vitest run && npx tsc -b --noEmit` | The settings page compiles |
 
 ## What is mocked and what is live

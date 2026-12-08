@@ -340,7 +340,7 @@ async def call_sheet(day: date | None = None, caller_id: uuid.UUID | None = None
         cells = [
             names.get(a.caller_id, "No caller"), day, e.entry_code, _call_type(a, e), R.CATEGORIES.get(e.category),
             "Lead" if e.call_group == "lead" else "DSA/CP", e.entry_date, so_name, branch, e.person_name, e.phone,
-            e.description, cfg.max_unanswered_lead - e.unanswered_count if e.call_group == "lead" else None,
+            f"{e.purpose}: {e.description}" if e.purpose else e.description, cfg.max_unanswered_lead - e.unanswered_count if e.call_group == "lead" else None,
             e.callback_date, _history([t for t in mine if t.call_date < day], names),
             *tries, ans.get("dsa_rag"), ans.get("needs_home_loan"), ans.get("name_check"), ans.get("name_given"),
             ans.get("visit"), ans.get("relationship"), ans.get("loan_need"), ans.get("timeline"), ans.get("income"),

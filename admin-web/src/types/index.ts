@@ -126,7 +126,8 @@ export interface Tracker {
 }
 
 export interface EntryDetail extends EntryRow {
-  description: string
+  purpose: string | null  // purpose of visit (app 1.6.0 on)
+  description: string  // the meeting discussion
   keka_photo_time: string | null
   phone_raw: string
   device_tz_offset_min: number | null

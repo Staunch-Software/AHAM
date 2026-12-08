@@ -66,7 +66,7 @@ async def entry_documents_detail(
         "entry": {
             "id": str(e.id), "entry_code": e.entry_code, "entry_date": e.entry_date,
             "category_label": rules.CATEGORIES.get(e.category, e.category), "cp_subtype_label": e.cp_subtype_label,
-            "person_name": e.person_name, "phone": e.phone, "description": e.description,
+            "person_name": e.person_name, "phone": e.phone, "purpose": e.purpose, "description": e.description,
             "branch_name": branch.name if branch else None, "so_name": so.full_name if so else None,
         },
         "photos": [{

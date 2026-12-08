@@ -54,6 +54,7 @@ export interface ServerLeadCard {
 }
 
 export interface ServerDetail extends ServerRow {
+  purpose?: string | null
   description: string
   keka_photo_time: string | null
   phone_raw?: string
