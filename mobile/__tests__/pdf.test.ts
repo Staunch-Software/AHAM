@@ -1,3 +1,4 @@
+import { describe, expect, it } from '@jest/globals'
 import { jpegInfo, jpegsToPdf } from '../src/lib/pdf'
 
 /** A JPEG-shaped byte string: SOI, an APP0 segment, then a baseline frame header (SOF0) of the given size. */
