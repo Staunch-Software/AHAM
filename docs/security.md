@@ -32,12 +32,30 @@ in `backend/tests/test_security_report.py`.
 | 03 | Settings readable by all roles (Medium) | **Fixed.** `GET /settings` needs `settings.manage` (admin). The apps read `GET /settings/public`, which returns only the voice-recording policy and its consent notice. |
 | 04 | Employee roster visible to the call-centre lead (Medium) | **Fixed.** The call-centre lead sees only callers and call-centre leads. Managers see their branches' people. Admin and HR see the whole roster. E-mail and the temporary-password flag are returned only to admins, and only admins can search by e-mail. |
 | 05 | All branches visible to callers (Low) | **Fixed.** A caller gets only the branches of the entries on their own list. Others get their scope. |
-| 06 | JWT uses HS256 (Low) | **Kept, with `jti` added.** One service both signs and verifies, so an asymmetric key adds no protection here. Non-development environments refuse to start with a secret shorter than 32 characters (256 bits). Sign-out revocation is handled as in 01. |
+| 06 | JWT uses HS256 (Low) | **Fixed in scan 3 (V-01): ES256**, see below. Before that it was kept with `jti` added. |
 | 07 | `Via: 1.1 Caddy` header (Low) | **Fixed** in `infrastructure/deployment/Caddyfile` (`-Via`). `/ready` (the database check) is no longer exposed through the proxy. |
-| 08 | CSP `style-src 'unsafe-inline'` (Low) | **Not changed yet, needs a test.** The app's own pages need no inline styles (React sets styles through the DOM, and Vite builds CSS into files). Google Maps on the Field map page injects style elements. Google's CSP guide allows a per-request nonce instead of `'unsafe-inline'`. That means serving `index.html` through Caddy `templates` with a nonce that also appears in the header. It must be tested with Caddy and a real Maps key before it goes live. The risk is low meanwhile: `script-src` has no `'unsafe-inline'`, so injected CSS cannot run code. |
+| 08 | CSP `style-src 'unsafe-inline'` (Low) | **Fixed in scan 3 (V-02): per-request nonce**, see below. |
 | 09 | `/health` public (Info) | **Kept on purpose.** The Sales Officer app calls `/health` to know whether it is online. It returns only `{"status":"ok"}`. |
 | — | No `Cache-Control` on API responses | **Fixed.** Every `/api/` response is `Cache-Control: no-store`, unless the endpoint sets its own. |
 
 **To deploy:** rebuild the backend (it runs the migration on start), reload Caddy with the new Caddyfile, and install
 APK 1.5.0 (it reads `/settings/public`). Nobody has to sign in again: an access token from before the change is refused
 once, and the web and phone apps renew it with their refresh token and repeat the request.
+
+## Security assessment scan 3, 10 December 2026: what was done
+
+Scan 3 (Burp Suite, after the voice, document and call-centre features) found 1 Medium, 2 Low and 2 Info. The three
+Medium and Low findings are fixed and pinned by `backend/tests/test_security_scan3.py` and
+`admin-web/tests/cspNonce.test.ts`.
+
+| # | Finding | Response |
+|---|---|---|
+| V-01 | HS256 JWT signing (Medium) | **Fixed: ES256** (ECDSA P-256), `backend/app/security/jwt_keys.py`. Access tokens and live-update tickets are signed with a private key that only the server holds, read from `JWT_PRIVATE_KEY` (base64 of the PEM, one line; how to make it: `docs/deployment.md`). Tokens are verified with its public half, which cannot make tokens. Only ES256 is accepted, so HS256, `alg: none` and tokens signed with any other key get 401. Production refuses to start without a P-256 key. Development makes a temporary key at each start. `JWT_SECRET` is no longer used. Refresh tokens are random values whose hash is stored, not signed tokens, so on deploy nobody signs in again: the old access token is refused once and the apps renew it. |
+| V-02 | CSP `style-src 'unsafe-inline'` (Low) | **Fixed: `style-src 'self' 'nonce-…'`**. The app's own styles are CSS files, and React sets styles through the DOM, which CSP allows. Caddy makes a random value per request (`{http.request.uuid}`) and puts it in the header and, through `templates`, in a `csp-nonce` meta tag in `index.html`, which is served `Cache-Control: no-store`. Google Maps (Field map page) copies the nonce from a nonce-carrying `<style>` and `<script>` that the map loader adds. Checked in a browser behind the production Caddyfile: a `<style>` without the nonce and a `style="…"` attribute are blocked; the app's page shows no violations; Google Maps (with a made-up key) loaded its 3 style blocks with no violation. Without the nonce on a `<style>`, all 3 were blocked. Not yet seen with a real Maps key. |
+| V-03 | 422 reply echoed the raw request (Low) | **Fixed.** FastAPI's default validation reply includes the value that was sent (`input`, `ctx`), so a body that is not JSON came back whole, including any token pasted into it. The API now answers 422 with only `type`, `loc` and `msg` for each field (`app/main.py`). |
+| V-04 | Camera allowed for the site (Info) | **Kept on purpose.** `camera=(self)` lets the admin web's document scanner use the camera on this site only. The microphone stays blocked: voice recording happens in the phone app, not the browser. |
+| V-05 | Login error mentions e-mail (Info) | **Kept.** Staff sign in with Emp ID or e-mail, and the sign-in screen says so, so the message reveals nothing new. Sign-in is rate-limited. |
+
+**To deploy scan 3:** add `JWT_PRIVATE_KEY` to `.env.prod` first (the stack will not start without it), then rebuild
+both images (`up -d --build`: the backend for V-01/V-03, the web image for the Caddyfile and `index.html`). No new APK
+is needed and nobody has to sign in again.

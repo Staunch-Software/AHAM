@@ -5,9 +5,9 @@ from datetime import datetime, timedelta, timezone
 import jwt
 from sqlalchemy import update
 
-from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.models import SankalpEntry
+from app.security import jwt_keys
 from tests.conftest import PASSWORD, as_, auth, login, make_entry
 
 ME = "/api/v1/auth/me"
@@ -66,8 +66,8 @@ async def test_tokens_carry_a_session_and_an_id_and_old_style_tokens_are_refused
     assert again["jti"] != claims["jti"]
     # a correctly signed token without a session (as issued before this change) is no longer accepted
     now = datetime.now(timezone.utc)
-    old = jwt.encode({k: v for k, v in claims.items() if k not in ("sid", "jti", "iat", "exp")} | {
-        "iat": now, "exp": now + timedelta(minutes=5)}, get_settings().jwt_secret, algorithm="HS256")
+    old = jwt_keys.sign({k: v for k, v in claims.items() if k not in ("sid", "jti", "iat", "exp")} | {
+        "iat": now, "exp": now + timedelta(minutes=5)})
     assert (await client.get(ME, headers={"Authorization": f"Bearer {old}"})).status_code == 401
 
 

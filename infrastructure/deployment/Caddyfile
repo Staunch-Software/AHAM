@@ -11,7 +11,11 @@
 		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
 		# Google Maps (Field map page) needs its own script, tile images, XHR and a worker; everything else stays same-origin.
 		# NOTE: the Maps allow-list below follows Google's CSP guide but has not been exercised with a real key yet.
-		Content-Security-Policy "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; img-src 'self' data: https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://*.ggpht.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://maps.googleapis.com; font-src 'self' https://fonts.gstatic.com; worker-src blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		# Styles: no 'unsafe-inline' (security scan 3, V-02). The app's CSS is files from 'self' and React sets styles
+		# through the DOM, which CSP allows. Google Maps adds <style> elements: it copies the nonce of a nonce-carrying
+		# <style> that the map loader (admin-web googleMaps.ts) adds, using the csp-nonce meta tag in index.html, filled
+		# in below. {http.request.uuid} is random per request and the same value everywhere within one request.
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; img-src 'self' data: https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://*.ggpht.com; style-src 'self' 'nonce-{http.request.uuid}'; connect-src 'self' https://maps.googleapis.com; font-src 'self' https://fonts.gstatic.com; worker-src blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 		-Server
 		-Via
 	}
@@ -31,7 +35,14 @@
 	# Admin web (single-page app): unknown paths fall back to index.html.
 	handle {
 		root * /srv
-		try_files {path} /index.html
-		file_server
+		# route: in this order, so the page matcher sees app paths (e.g. /admin/login) after they become /index.html
+		route {
+			try_files {path} /index.html
+			# The page itself carries this request's style nonce (see Content-Security-Policy), so it is never cached.
+			@page path / /index.html
+			header @page Cache-Control "no-store"
+			templates @page
+			file_server
+		}
 	}
 }

@@ -6,9 +6,15 @@ volume (local-disk storage; S3 is a later swap, see architecture.md).
 
 ## 1. Prerequisites
 - A Linux host with Docker + Compose, a DNS name pointing at it, ports 80 and 443 open.
-- Secrets: `openssl rand -hex 32` for each of `JWT_SECRET` and `FILE_URL_SECRET`, and a strong `POSTGRES_PASSWORD`.
-  The backend **refuses to start** with `APP_ENV=production` if the two secrets are default or shorter than 32
-  characters, and the compose file refuses to start if any required value is missing.
+- Secrets: `openssl rand -hex 32` for `FILE_URL_SECRET`, a strong `POSTGRES_PASSWORD`, and the token signing key
+  `JWT_PRIVATE_KEY` (ES256, one line):
+  ```bash
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 | base64 | tr -d '\n'
+  ```
+  (or `python -m app.security.jwt_keys` from `backend/`). Only the server holds this key; tokens are checked with its
+  public half, which cannot make tokens. The backend **refuses to start** with `APP_ENV=production` if
+  `FILE_URL_SECRET` is default or shorter than 32 characters or `JWT_PRIVATE_KEY` is missing or not a P-256 key, and
+  the compose file refuses to start if any required value is missing.
 
 ## 2. Configure and start
 ```bash

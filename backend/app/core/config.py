@@ -9,7 +9,9 @@ class Settings(BaseSettings):
 
     app_env: str = "development"
     database_url: str = "postgresql+asyncpg://fieldsync:fieldsync_dev@localhost:5433/fieldsync"
-    jwt_secret: str = "dev-only-secret-change-me"
+    # ES256 private key that signs access tokens (app/security/jwt_keys.py): base64 of the PEM, one line. Required
+    # outside development; without it, development signs with a temporary key made at start-up.
+    jwt_private_key: str = ""
     access_token_minutes: int = 15
     refresh_token_days: int = 30
     storage_backend: str = "local"
@@ -62,11 +64,15 @@ class Settings(BaseSettings):
     def _production_secrets(self):
         """Refuse to run a non-development environment with default/short secrets."""
         if self.app_env != "development":
-            weak = [n for n in ("jwt_secret", "file_url_secret")
+            weak = [n for n in ("file_url_secret",)
                     if len(getattr(self, n)) < 32 or getattr(self, n).startswith("dev-only")
                     or getattr(self, n).startswith("change-me")]
             if weak:
                 raise ValueError(f"APP_ENV={self.app_env}: set strong (>=32 char) values for {', '.join(weak)}")
+            if not self.jwt_private_key.strip():
+                raise ValueError(f"APP_ENV={self.app_env}: set JWT_PRIVATE_KEY (an ES256 key; see docs/deployment.md)")
+            from app.security.jwt_keys import parse_private_key  # here: that module reads these settings
+            parse_private_key(self.jwt_private_key)
         if self.geocoder not in ("nominatim", "google", "none"):
             raise ValueError("GEOCODER must be nominatim, google or none")
         if self.ocr_engine not in ("tesseract", "google_documentai"):

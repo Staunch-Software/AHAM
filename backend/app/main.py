@@ -3,6 +3,7 @@ import time
 import uuid
 
 from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -45,6 +46,15 @@ app.add_middleware(
     allow_headers=["*"],
     expose_headers=["X-Correlation-ID"],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(_: Request, exc: RequestValidationError):
+    """422 with only which field failed and why. FastAPI's default also echoes the value that was sent ("input",
+    "ctx"): a body that is not JSON comes back whole, so a token or password pasted into a request would appear in
+    the error reply and in any proxy or monitoring log that keeps it (security scan 3, V-03)."""
+    return JSONResponse({"detail": [{k: e[k] for k in ("type", "loc", "msg") if k in e} for e in exc.errors()]},
+                        status_code=422)
 
 
 MAX_JSON_BODY = 1024 * 1024

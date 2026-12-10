@@ -2,6 +2,7 @@ import httpx
 import pytest
 
 from app.core.config import Settings
+from app.security.jwt_keys import new_private_key
 from app.services import geocoding
 from app.services.geocoding import GoogleGeocoder, NominatimGeocoder, google_name, nominatim_name
 from app.workers.geocode import MAX_ATTEMPTS, geocode_once
@@ -169,14 +170,17 @@ async def test_worker_retries_then_marks_failed_and_skips_rows_without_coordinat
     assert n["location"]["latitude"] is None and n["location"]["place_name"] is None
 
 
+KEY = new_private_key()
+
+
 def test_geocoder_settings_validation():
     with pytest.raises(ValueError):
         Settings(_env_file=None, geocoder="google")  # key required
     with pytest.raises(ValueError):
         Settings(_env_file=None, geocoder="bogus")
     with pytest.raises(ValueError):  # production + public OSM needs a real contact in the user agent
-        Settings(_env_file=None, app_env="production", jwt_secret="a" * 40, file_url_secret="b" * 40, geocoder="nominatim")
-    Settings(_env_file=None, app_env="production", jwt_secret="a" * 40, file_url_secret="b" * 40, geocoder="nominatim",
+        Settings(_env_file=None, app_env="production", jwt_private_key=KEY, file_url_secret="b" * 40, geocoder="nominatim")
+    Settings(_env_file=None, app_env="production", jwt_private_key=KEY, file_url_secret="b" * 40, geocoder="nominatim",
              geocoder_user_agent="FieldSync/1.0 (ops@acme.com)")
     Settings(_env_file=None, geocoder="google", google_maps_api_key="k")
 

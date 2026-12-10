@@ -7,8 +7,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 
 from app.api.deps import require_any_perm
-from app.core.config import get_settings
 from app.models import User
+from app.security import jwt_keys
 from app.workers.outbox import hub
 
 router = APIRouter(prefix="/events", tags=["events"])
@@ -19,17 +19,14 @@ TICKET_SECONDS = 60
 async def stream_ticket(admin: User = Depends(require_any_perm("dashboard.read", "calls.work"))):
     """EventSource cannot send Authorization headers: trade the bearer token for a 60s single-purpose ticket."""
     now = datetime.now(timezone.utc)
-    t = jwt.encode(
-        {"sub": str(admin.id), "cid": str(admin.company_id), "typ": "sse", "exp": now + timedelta(seconds=TICKET_SECONDS)},
-        get_settings().jwt_secret,
-        algorithm="HS256",
-    )
+    t = jwt_keys.sign(
+        {"sub": str(admin.id), "cid": str(admin.company_id), "typ": "sse", "exp": now + timedelta(seconds=TICKET_SECONDS)})
     return {"ticket": t, "expires_in": TICKET_SECONDS}
 
 
 def company_from_ticket(ticket: str) -> str:
     try:
-        c = jwt.decode(ticket, get_settings().jwt_secret, algorithms=["HS256"])
+        c = jwt_keys.verify(ticket)
         if c.get("typ") != "sse":
             raise jwt.PyJWTError
         return c["cid"]

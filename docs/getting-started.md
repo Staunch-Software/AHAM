@@ -44,7 +44,9 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 Open `.env` and change at least:
-- `JWT_SECRET` and `FILE_URL_SECRET`: any long random text, e.g. `python -c "import secrets; print(secrets.token_urlsafe(48))"`
+- `FILE_URL_SECRET`: any long random text, e.g. `python -c "import secrets; print(secrets.token_urlsafe(48))"`.
+  Sign-in tokens are signed with `JWT_PRIVATE_KEY` (ES256). Leave it out in development: a temporary key is made at
+  each start and the apps renew their tokens on their own.
 - `GEOCODER_USER_AGENT`: your real email (OpenStreetMap asks for a contact). Google place names: `docs/google-maps-setup.md`.
 - `SEED_PASSWORD`: the password you want for all demo accounts (development only).
 

@@ -8,6 +8,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError
 
 from app.core.config import get_settings
+from app.security import jwt_keys
 
 _ph = PasswordHasher()
 
@@ -52,11 +53,11 @@ def create_access_token(user_id: str, company_id: str, role: str, portal: str, s
         "iat": now,
         "exp": now + timedelta(minutes=s.access_token_minutes),
     }
-    return jwt.encode(payload, s.jwt_secret, algorithm="HS256")
+    return jwt_keys.sign(payload)
 
 
 def decode_access_token(token: str) -> dict:
-    claims = jwt.decode(token, get_settings().jwt_secret, algorithms=["HS256"])
+    claims = jwt_keys.verify(token)
     if claims.get("typ"):  # other signed tokens (e.g. SSE tickets) are not access tokens
         raise jwt.InvalidTokenError("not an access token")
     return claims
