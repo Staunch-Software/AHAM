@@ -3,7 +3,7 @@ import { router, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, Image, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Header } from '@/components/Header'
-import { NO_VOICE, VoiceCard, type VoiceDraft } from '@/components/VoiceCard'
+import { NO_VOICE, VoiceCard, type VoiceDraft, VoiceFieldNote } from '@/components/VoiceCard'
 import { Banner, Button, Card, Chip, Field, Icon, type IconName, Pill, Row, T } from '@/components/ui'
 import { api, lastServerContact } from '@/lib/api'
 import { GPS_TIMEOUT_MS, MAX_PHOTOS } from '@/lib/config'
@@ -15,7 +15,7 @@ import { deleteRecording, type RecordingPolicy } from '@/lib/recordings'
 import { useCached } from '@/lib/remote'
 import { CATEGORIES, type CategoryKey, cleanPhone, entryCode, istDate, kekaTime, phoneProblem } from '@/lib/rules'
 import { useSession } from '@/lib/session'
-import { decide, type Review } from '@/lib/suggestions'
+import { applyHeard, dismiss, type FieldId, fillForm, readReview, type Review, show as showVoice, undoFill } from '@/lib/suggestions'
 import { runSync } from '@/lib/sync'
 import { C, F } from '@/lib/theme'
 
@@ -39,7 +39,9 @@ const EMPTY: Draft = {
 }
 const freshDraft = (): Draft => ({ ...EMPTY, draftId: Crypto.randomUUID() })
 /** A draft saved by this or an older app version, with every field present. */
-const upgrade = (v: Partial<Draft>): Draft => ({ ...EMPTY, ...v, draftId: v.draftId || Crypto.randomUUID(), voice: { ...NO_VOICE, ...v.voice } })
+const upgrade = (v: Partial<Draft>): Draft => ({
+  ...EMPTY, ...v, draftId: v.draftId || Crypto.randomUUID(), voice: { ...NO_VOICE, ...v.voice }, review: readReview(v.review),
+})
 
 interface Saved { code: string; localId: string; fix: Fix; sent: boolean | null }
 
@@ -105,6 +107,10 @@ export default function NewEntry() {
     ])
 
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
+  // the line under a form field that the voice note filled, or that it heard differently ("Use")
+  const voiceNote = (field: FieldId, value: string) => (
+    <VoiceFieldNote review={d.review} field={field} value={value} onUse={() => setD((x) => applyHeard(x, field))} />
+  )
   // A customer who is already a converted lead (TCS lead ID or login) is not entered again: checked here while
   // online, and again by the server when the entry is sent (an offline entry is refused then, with the reason).
   const [alreadyLead, setAlreadyLead] = useState<string | null>(null)
@@ -220,20 +226,33 @@ export default function NewEntry() {
         {me && (
           <VoiceCard ownerId={me.id} draftId={d.draftId} values={{ name: d.name, phone: d.phone, purpose: d.purpose, description: d.description }}
             review={d.review} voice={d.voice} policy={policy.data} setVoice={(v) => set('voice', v)}
-            onDecide={(item, decision, recordingId, opts) => setD((x) => decide(x, item, decision, recordingId, opts))} />
+            onFill={(recordingId, suggestions) => setD((x) => fillForm(x, suggestions, recordingId))}
+            onUndo={() => setD(undoFill)} onDismiss={(recordingId) => setD((x) => dismiss(x, recordingId))} onShow={() => setD(showVoice)} />
         )}
 
         <Card style={{ gap: 14 }}>
-          <Field label="Name of person met" value={d.name} onChangeText={(t) => set('name', t)} autoCapitalize="words" error={show('name')} testID="f-name" />
-          <Field label="Mobile (WhatsApp) number" value={d.phone} onChangeText={(t) => set('phone', t)} keyboardType="phone-pad" maxLength={17}
-            error={d.phone.length >= 10 || touched ? errors.phone : null} testID="f-phone"
-            hint={!errors.phone ? `Saved as ${cleaned.replace(/(\d{5})(\d{5})/, '$1 $2')}` : 'Only Indian mobile numbers (10 digits, starting 6-9)'}
-            right={!errors.phone ? <Icon name="check-circle" color={C.green600} /> : null} />
-          <Field label="Purpose of visit" value={d.purpose} onChangeText={(t) => set('purpose', t)} maxLength={150}
-            error={show('purpose')} testID="f-purpose" placeholder="For example: Home loan to build a new house" />
-          <Field label="Meeting discussion" value={d.description} onChangeText={(t) => set('description', t)} multiline
-            maxLength={2000} error={show('description')} testID="f-desc"
-            placeholder="What was discussed: needs, loan amount, property, documents, next steps" />
+          <View style={st.field}>
+            <Field label="Name of person met" value={d.name} onChangeText={(t) => set('name', t)} autoCapitalize="words" error={show('name')} testID="f-name" />
+            {voiceNote('person_name', d.name)}
+          </View>
+          <View style={st.field}>
+            <Field label="Mobile (WhatsApp) number" value={d.phone} onChangeText={(t) => set('phone', t)} keyboardType="phone-pad" maxLength={17}
+              error={d.phone.length >= 10 || touched ? errors.phone : null} testID="f-phone"
+              hint={!errors.phone ? `Saved as ${cleaned.replace(/(\d{5})(\d{5})/, '$1 $2')}` : 'Only Indian mobile numbers (10 digits, starting 6-9)'}
+              right={!errors.phone ? <Icon name="check-circle" color={C.green600} /> : null} />
+            {voiceNote('phone', d.phone)}
+          </View>
+          <View style={st.field}>
+            <Field label="Purpose of visit" value={d.purpose} onChangeText={(t) => set('purpose', t)} maxLength={150}
+              error={show('purpose')} testID="f-purpose" placeholder="For example: Home loan to build a new house" />
+            {voiceNote('purpose', d.purpose)}
+          </View>
+          <View style={st.field}>
+            <Field label="Meeting discussion" value={d.description} onChangeText={(t) => set('description', t)} multiline
+              maxLength={2000} error={show('description')} testID="f-desc"
+              placeholder="What was discussed: needs, loan amount, property, documents, next steps" />
+            {voiceNote('description', d.description)}
+          </View>
           <Field label="Keka photo time (optional)" value={d.keka} onChangeText={(t) => set('keka', t.replace(/[^0-9:]/g, ''))} keyboardType="numbers-and-punctuation"
             maxLength={5} placeholder="HH:MM" error={d.keka ? kekaError : null} hint="When your Keka attendance photo was taken" />
         </Card>
@@ -295,6 +314,7 @@ export default function NewEntry() {
 const st = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
   err: { color: C.roof700, marginTop: 6 },
+  field: { gap: 6 },
   thumb: { width: 96, height: 96, borderRadius: 12, overflow: 'hidden', backgroundColor: C.navy100 },
   thumbImg: { width: 96, height: 96 },
   remove: { position: 'absolute', top: 4, right: 4, width: 24, height: 24, borderRadius: 12, backgroundColor: 'rgba(15,23,42,0.6)', alignItems: 'center', justifyContent: 'center' },

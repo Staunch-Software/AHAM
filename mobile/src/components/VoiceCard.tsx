@@ -1,15 +1,16 @@
 import { useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState } from 'expo-audio'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Alert, AppState, Modal, ScrollView, StyleSheet, View } from 'react-native'
-import { Banner, Button, Card, Chip, Field, type IconName, Pill, Row, T } from '@/components/ui'
+import { Alert, AppState, Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { Banner, Button, Card, Chip, Icon, type IconName, Pill, Row, T } from '@/components/ui'
 import { kvGet, kvSet, type LocalRecording, recordingsOfDraft } from '@/lib/db'
 import {
   deleteRecording, ensureMic, ERROR_TEXT, keepRecording, LANGUAGES, MAX_RECORDING_MS, MicDenied, recordConsent,
   RECORDING_OPTIONS, type RecordingPolicy, releaseMic, STATE_TEXT,
 } from '@/lib/recordings'
 import {
-  canApply, type Decision, type DraftValues, parseSuggestions, REASON_TEXT, type Review, type ReviewItem, reviewItems,
+  canApply, type DraftValues, type FieldId, heardFor, parseSuggestions, REASON_TEXT, type Review, type Suggestion,
+  type SummaryRow, summary, voiceHint,
 } from '@/lib/suggestions'
 import { retryRecording, runSync, useSyncStatus } from '@/lib/sync'
 import { C, F } from '@/lib/theme'
@@ -18,8 +19,6 @@ export type VoiceMode = 'conversation' | 'dictation'
 /** What the draft remembers about recording: the chosen mode and language, and the customer's answer to the notice. */
 export interface VoiceDraft { mode: VoiceMode | null; language: string | null; consentId: string | null; consent: 'agreed' | 'declined' | null }
 export const NO_VOICE: VoiceDraft = { mode: null, language: null, consentId: null, consent: null }
-
-type DecideOpts = { edited?: string; confirmed?: boolean }
 
 const PILL: Record<string, { color: string; bg: string; icon: IconName }> = {
   saved: { color: C.gold700, bg: C.gold100, icon: 'content-save-outline' },
@@ -32,7 +31,6 @@ const PILL: Record<string, { color: string; bg: string; icon: IconName }> = {
   refused: { color: C.roof700, bg: C.roof50, icon: 'close-circle-outline' },
 }
 const MODE_TEXT: Record<VoiceMode, string> = { conversation: 'Customer conversation', dictation: 'My dictation' }
-const DECISION_TEXT: Record<Decision, string> = { accepted: 'Accepted', edited: 'Edited', skipped: 'Skipped' }
 const IN_FLIGHT = ['saved', 'uploading', 'transcribing']
 
 const mmss = (ms: number) => {
@@ -43,10 +41,12 @@ const langLabel = (code: string) => LANGUAGES.find((l) => l.code === code)?.labe
 
 /**
  * Voice notes for one draft, shown only when the lender allows a recording mode. The agent records the customer
- * (after the customer agreed to the notice) or their own dictation; the server transcribes it and suggests values,
- * which the agent accepts, edits or skips one by one. Nothing is filled in by itself, and the form never waits for it.
+ * (after the customer agreed to the notice) or their own dictation; the server transcribes it and suggests values.
+ * The agent sees what was heard and taps Fill the form once: empty fields fill in, typed fields are kept, and the
+ * filled fields are marked in the form below (VoiceFieldNote). Nothing is filled in by itself, and the form never
+ * waits for it.
  */
-export function VoiceCard({ ownerId, draftId, values, review, voice, policy, setVoice, onDecide }: {
+export function VoiceCard({ ownerId, draftId, values, review, voice, policy, setVoice, onFill, onUndo, onDismiss, onShow }: {
   ownerId: string
   draftId: string
   values: DraftValues
@@ -54,7 +54,10 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
   voice: VoiceDraft
   policy: RecordingPolicy | null
   setVoice: (v: VoiceDraft) => void
-  onDecide: (item: ReviewItem, decision: Decision, recordingId: string, opts?: DecideOpts) => void
+  onFill: (recordingId: string, suggestions: Suggestion[]) => void
+  onUndo: () => void
+  onDismiss: (recordingId: string) => void
+  onShow: () => void
 }) {
   const sync = useSyncStatus()
   const [recs, setRecs] = useState<LocalRecording[]>([])
@@ -197,7 +200,11 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
   const canRecord = !!mode && !current && !declined && phase === 'idle'
   const ready = current?.state === 'ready'
   const applicable = !!current && ready && canApply(current.draft_id, draftId, current.late)
-  const items = applicable && current ? reviewItems(parseSuggestions(current.suggestions), values, review, current.id) : []
+  const suggestions = applicable && current ? parseSuggestions(current.suggestions) : []
+  const sum = summary(suggestions, values)
+  const rv = current && review?.recordingId === current.id ? review : null
+  const filledCount = rv ? Object.keys(rv.filled).length : 0
+  const keptCount = rv ? Object.keys(rv.kept).length : 0
   const pill = current ? PILL[current.state] ?? PILL.unavailable : null
   const playingThis = ps.playing && !!current && loadedUri === current.path
 
@@ -207,7 +214,7 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
         <T tone="h2">Voice note</T>
         <T tone="small">optional</T>
       </Row>
-      <T tone="small">Record, and the form is suggested from what was said. You check every value before it goes in.</T>
+      <T tone="small">Record, and the form can be filled from what was said. You check every value before you submit.</T>
 
       {modes.length > 1 && !current && !recording && (
         <View style={st.chips}>
@@ -287,14 +294,41 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
       )}
 
       {ready && current && !applicable && <Banner tone="info" icon="clock-alert-outline">Arrived after submit – not applied.</Banner>}
-      {applicable && current && (
+      {applicable && current && !rv && (
         <View style={{ gap: 10 }}>
-          <T tone="h2">Suggested from the recording</T>
-          {items.every((i) => i.suggested == null) && <T tone="small">Nothing to fill in was found in the recording.</T>}
-          {items.map((it) => (
-            <ReviewRow key={it.field} item={it} onDecide={(dec, opts) => onDecide(it, dec, current.id, opts)} />
-          ))}
+          <T tone="h2">Heard in the recording</T>
+          <View style={st.list}>
+            {sum.rows.map((r, i) => <HeardRow key={r.field} row={r} last={i === sum.rows.length - 1} />)}
+          </View>
+          {sum.anyNew ? (
+            <Row style={{ gap: 8 }}>
+              <Button title="Fill the form" icon="check" style={{ flex: 1 }} onPress={() => onFill(current.id, suggestions)} testID="voice-fill" />
+              <Button title="Not now" variant="ghost" onPress={() => onDismiss(current.id)} />
+            </Row>
+          ) : (
+            <T tone="small">{sum.rows.some((r) => r.kind === 'same') ? 'Nothing new to fill in: the form already has these values.' : 'Nothing to fill in was found in the recording.'}</T>
+          )}
         </View>
+      )}
+      {applicable && current && rv?.status === 'filled' && (
+        <View style={st.doneBox}>
+          <Icon name="check-circle-outline" size={18} color={C.green700} />
+          <T tone="small" style={st.doneText}>
+            {filledCount
+              ? `${filledCount} ${filledCount === 1 ? 'field' : 'fields'} filled from the voice note. Check ${filledCount === 1 ? 'it' : 'them'} below.`
+              : 'No empty field to fill.'}
+            {keptCount ? ` Your typed ${keptCount === 1 ? 'value was' : 'values were'} kept: tap Use under a field to take the voice value.` : ''}
+          </T>
+          <Pressable accessibilityRole="button" onPress={onUndo} hitSlop={10} testID="voice-undo">
+            <T style={st.link}>Undo</T>
+          </Pressable>
+        </View>
+      )}
+      {applicable && current && rv?.status === 'dismissed' && (
+        <Row style={{ justifyContent: 'space-between' }}>
+          <T tone="small">Suggestions not used.</T>
+          <Pressable accessibilityRole="button" onPress={onShow} hitSlop={10}><T style={st.link}>Show</T></Pressable>
+        </Row>
       )}
 
       <Modal visible={asking} transparent animationType="fade" onRequestClose={() => setAsking(false)}>
@@ -315,46 +349,53 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
   )
 }
 
-/** One field of the review: what the form has, what the recording suggests and the words it came from. */
-function ReviewRow({ item, onDecide }: { item: ReviewItem; onDecide: (d: Decision, opts?: DecideOpts) => void }) {
-  const [editing, setEditing] = useState<string | null>(null)
-  const accept = () => {
-    if (!item.needsConfirm) { onDecide('accepted'); return }
-    Alert.alert(`Replace the ${item.label.toLowerCase()}?`, `The form already has "${item.current}". Replace it with "${item.suggested}"?`, [
-      { text: 'Cancel', style: 'cancel' }, { text: 'Replace', onPress: () => onDecide('accepted', { confirmed: true }) },
-    ])
-  }
+/** One line of what was heard: the field, the heard value (or why there is none), and what Fill will do with it. */
+function HeardRow({ row, last }: { row: SummaryRow; last: boolean }) {
   return (
-    <View style={st.item}>
-      <Row style={{ justifyContent: 'space-between' }}>
-        <T tone="label">{item.label}</T>
-        {item.decision && <Pill text={DECISION_TEXT[item.decision]} color={C.navy700} bg={C.navy50} />}
-      </Row>
-      <T tone="small">In the form: {item.current.trim() ? item.current : 'empty'}</T>
-      {item.suggested != null
-        ? <T style={st.suggested}>Suggested: {item.suggested}</T>
-        : <T tone="small">{REASON_TEXT[item.reason ?? 'missing'] ?? 'Nothing suggested'}</T>}
-      {item.excerpt && <T tone="small" style={st.excerpt}>“{item.excerpt}”</T>}
-      {item.needsCheck && <T tone="small" style={{ color: C.amber700 }}>Check this value before you accept it.</T>}
-      {item.same ? (
-        <T tone="small" style={{ color: C.green700 }}>Already in the form</T>
-      ) : editing != null ? (
-        <View style={{ gap: 8 }}>
-          <Field label={`Your ${item.label.toLowerCase()}`} value={editing} onChangeText={setEditing} multiline={item.field === 'description'}
-            keyboardType={item.field === 'phone' ? 'phone-pad' : 'default'} />
-          <Row style={{ gap: 8 }}>
-            <Button title="Use this" icon="check" style={st.small} onPress={() => { onDecide('edited', { edited: editing }); setEditing(null) }} />
-            <Button title="Cancel" variant="ghost" style={st.small} onPress={() => setEditing(null)} />
+    <View style={[st.row, last && { borderBottomWidth: 0 }]}>
+      <T tone="label" style={st.rowLabel} numberOfLines={2}>{row.label}</T>
+      <View style={{ flex: 1, gap: 2 }}>
+        {row.value != null
+          ? <T style={st.heard} numberOfLines={3}>{row.value}</T>
+          : <T tone="small">{REASON_TEXT[row.reason ?? 'missing'] ?? 'Not said'}</T>}
+        {row.kind === 'kept' && <T tone="small">Keeps your text</T>}
+        {row.kind === 'same' && <T tone="small" style={{ color: C.green700 }}>Already in the form</T>}
+        {row.needsCheck && (row.kind === 'fill' || row.kind === 'kept') && (
+          <Row style={{ gap: 4 }}>
+            <Icon name="alert-outline" size={13} color={C.amber700} />
+            <T tone="small" style={{ color: C.amber700 }}>Check the number</T>
           </Row>
-        </View>
-      ) : (
-        <Row style={{ gap: 8 }}>
-          {item.suggested != null && <Button title="Accept" icon="check" style={st.small} onPress={accept} />}
-          <Button title="Edit" icon="pencil-outline" variant="secondary" style={st.small} onPress={() => setEditing(item.suggested ?? item.current)} />
-          <Button title="Skip" variant="ghost" style={st.small} onPress={() => onDecide('skipped')} />
-        </Row>
-      )}
+        )}
+      </View>
     </View>
+  )
+}
+
+/**
+ * The line under a form field: "From voice note – check it" while the field holds what Fill put in, or "Voice heard:
+ * … · Use" for a field the agent had typed differently. Nothing otherwise.
+ */
+export function VoiceFieldNote({ review, field, value, onUse }: { review: Review | null; field: FieldId; value: string; onUse: () => void }) {
+  const hint = voiceHint(review, field, value)
+  if (hint) {
+    const color = hint === 'check' ? C.amber700 : C.navy600
+    return (
+      <Row style={{ gap: 6 }}>
+        <Icon name="microphone-outline" size={14} color={color} />
+        <T tone="small" style={{ color }}>{hint === 'check' ? 'From voice note – check the number' : 'From voice note – check it'}</T>
+      </Row>
+    )
+  }
+  const heard = heardFor(review, field, value)
+  if (heard == null) return null
+  return (
+    <Row style={{ gap: 6 }}>
+      <Icon name="microphone-outline" size={14} color={C.navy600} />
+      <T tone="small" style={{ flexShrink: 1 }} numberOfLines={2}>Voice heard: {heard}</T>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Use ${heard}`} onPress={onUse} hitSlop={10}>
+        <T tone="small" style={st.link}>Use</T>
+      </Pressable>
+    </Row>
   )
 }
 
@@ -365,9 +406,13 @@ const st = StyleSheet.create({
   timer: { fontFamily: F.bold, fontSize: 22, color: C.navy900 },
   small: { minHeight: 40, paddingHorizontal: 12, flexGrow: 1 },
   err: { color: C.roof700 },
-  item: { gap: 4, padding: 12, borderRadius: 14, borderWidth: 1, borderColor: C.line },
-  suggested: { fontFamily: F.semibold, color: C.navy900 },
-  excerpt: { fontStyle: 'italic' },
+  list: { borderRadius: 14, borderWidth: 1, borderColor: C.line, paddingHorizontal: 12 },
+  row: { flexDirection: 'row', gap: 10, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: C.line },
+  rowLabel: { width: 92 },
+  heard: { fontFamily: F.semibold, fontSize: 14, color: C.navy900 },
+  doneBox: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, padding: 12, borderRadius: 14, backgroundColor: C.green50 },
+  doneText: { flex: 1, color: C.green700 },
+  link: { fontFamily: F.semibold, fontSize: 14, color: C.navy700, textDecorationLine: 'underline' },
   backdrop: { flex: 1, backgroundColor: 'rgba(23,21,58,0.55)', justifyContent: 'flex-end' },
   sheet: { backgroundColor: C.white, borderTopLeftRadius: 28, borderTopRightRadius: 28, padding: 24, paddingBottom: 36, gap: 12 },
   notice: { fontFamily: F.medium, fontSize: 16, lineHeight: 24, color: C.navy900 },

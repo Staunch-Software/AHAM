@@ -2,8 +2,9 @@
 
 The Sales Officer can record **either** a customer conversation (only after the customer agrees to a notice) **or**
 their own dictation after the visit. The server transcribes it with Google Speech-to-Text V2 (`chirp_3`). Gemini
-(through Vertex AI) then suggests values for four fields of the meeting form. The SO accepts, edits or skips each
-suggestion. Nothing is filled in by itself, and the form never waits for a recording.
+(through Vertex AI) then suggests values for four fields of the meeting form. The SO taps **Fill the form** once to
+put them into the empty fields, then checks and edits them in the form. Nothing is filled in by itself, and the form
+never waits for a recording.
 
 **Both recording modes are off by default.** While they are off, the app has no Voice card; the form fields
 (including the *Purpose of visit* added in 1.6.0) are typed as usual.
@@ -43,10 +44,14 @@ its place) or *Discard* (its photos and recordings are deleted, after a confirma
      - phone numbers must pass the app's phone rules;
      - two different numbers leave the field blank;
      - unknown fields are dropped.
-7. **Review.**
-   - For each field the SO sees: the value in the form, the suggestion, and the words it came from.
-   - Accept, Edit or Skip. Replacing a value that is already in the form asks for confirmation first.
-   - The decisions are saved with the draft, so they survive the app closing.
+7. **Review (app 1.8.0).**
+   - The Voice card lists what was heard for each field, with one **Fill the form** button and **Not now**.
+   - Fill puts the heard values into the **empty** fields only (the phone as 10 digits). A field the SO already typed
+     is kept; under it the app shows *Voice heard: … · Use*, and Use puts the heard value in.
+   - Each filled field is marked *From voice note – check it* (*check the number* for a number said in words) until
+     the SO edits it. The SO edits in the normal form fields.
+   - One **Undo** puts back what the fields held before. A field the SO changed after the fill keeps the SO's text.
+   - Nothing is filled in by itself, and the review is saved with the draft, so it survives the app closing.
 8. **Late results.**
    - The server never changes an entry because of a recording.
    - A result that arrives after Submit is marked *Arrived after submit – not applied*.
@@ -196,7 +201,7 @@ The backend runs migrations on start. On the phone, the SQLite database moves to
 |---|---|---|
 | backend | `backend/.venv/Scripts/python.exe -m pytest tests/test_recordings.py` | Consent and policy; upload limits, resume and checksum; isolation between companies and SOs; the job (success, back-off, `needs_action`, `unavailable`, lease recovery, stale results, delete during processing); validation (excerpt, phone, two numbers, unknown fields, prompt injection, bad JSON); one more Gemini answer when no excerpt can be read; entry link and late results; retention; no data in logs; WAV split and ffmpeg conversion |
 | backend | `backend/.venv/Scripts/python.exe -m pytest tests/test_entry_purpose.py` | Purpose of visit saved and shown; older apps without it; 150-character limit; bulk upload column; form version 2 fields; purpose and discussion checked like the others; long discussion cut at a sentence |
-| mobile | `cd mobile && npx jest` | `recordingEngine.test.ts`: consent first, a declined consent sends no audio, resume after restart, offset correction, idempotent retry (one job), late result, refused, signed out, deletes. `suggestions.test.ts`: Accept, Edit and Skip, confirmation before replacing, protection of fields typed later, same value, results only for their own draft and never after submit; the purpose of visit fills in like the others. `drafts.test.ts`: New entry opens empty, an unfinished form is put aside once, Restore keeps what was in the form, Discard |
+| mobile | `cd mobile && npx jest` | `recordingEngine.test.ts`: consent first, a declined consent sends no audio, resume after restart, offset correction, idempotent retry (one job), late result, refused, signed out, deletes. `suggestions.test.ts`: Fill puts values only into empty fields (phone as 10 digits), typed fields are kept and offered as Use, Undo restores and keeps later edits, the field marks, Not now and Show, same value, nothing new to fill, an old 1.7.0 review is ignored, results only for their own draft and never after submit. `drafts.test.ts`: New entry opens empty, an unfinished form is put aside once, Restore keeps what was in the form, Discard |
 | admin web | `cd admin-web && npx vitest run && npx tsc -b --noEmit` | The settings page compiles |
 
 ## What is mocked and what is live

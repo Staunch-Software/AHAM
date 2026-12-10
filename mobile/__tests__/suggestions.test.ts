@@ -1,74 +1,123 @@
 import { expect, test } from '@jest/globals'
-import { canApply, decide, type DraftValues, parseSuggestions, type Review, reviewItems, type Suggestion } from '../src/lib/suggestions'
+import {
+  applyHeard, canApply, dismiss, type DraftValues, fillForm, heardFor, parseSuggestions, readReview, type Review, show,
+  type Suggestion, summary, undoFill, voiceHint,
+} from '../src/lib/suggestions'
 
 // made-up values only
 const SUGGESTIONS: Suggestion[] = [
   { field_id: 'person_name', label: 'Contact name', value: 'Ravi Kumar', excerpt: 'my name is Ravi Kumar', status: 'suggested', reason: null, needs_check: false },
-  { field_id: 'phone', label: 'Mobile number', value: '98765 43210', excerpt: '98765 43210', status: 'suggested', reason: null, needs_check: true },
+  { field_id: 'phone', label: 'Mobile number', value: '98765 43210', excerpt: 'nine eight seven six five', status: 'suggested', reason: null, needs_check: true },
   { field_id: 'purpose', label: 'Purpose of visit', value: 'Home loan to build a new house', excerpt: 'home loan to build a new house', status: 'suggested', reason: null, needs_check: false },
   { field_id: 'description', label: 'Meeting discussion', value: null, excerpt: null, status: 'blank', reason: 'missing', needs_check: false },
 ]
 type Draft = DraftValues & { review: Review | null; other: string }
 const empty: Draft = { name: '', phone: '', purpose: '', description: '', review: null, other: 'kept' }
-const items = (d: Draft, rid = 'r1') => reviewItems(SUGGESTIONS, d, d.review, rid)
-const item = (d: Draft, field: string, rid = 'r1') => items(d, rid).find((i) => i.field === field)!
+const kinds = (d: DraftValues) => summary(SUGGESTIONS, d).rows.map((r) => [r.field, r.kind])
 
-test('nothing is filled in by itself: each field waits for a decision', () => {
-  const list = items(empty)
-  expect(list.map((i) => [i.field, i.suggested, i.decision])).toEqual([
-    ['person_name', 'Ravi Kumar', null], ['phone', '98765 43210', null], ['purpose', 'Home loan to build a new house', null],
-    ['description', null, null],
-  ])
-  expect(list.every((i) => !i.needsConfirm)).toBe(true)
-  expect(item(empty, 'phone').needsCheck).toBe(true)
-  expect(item(empty, 'description').reason).toBe('missing')
+test('nothing is filled in by itself: the summary only lists what was heard', () => {
+  const s = summary(SUGGESTIONS, empty)
+  expect(kinds(empty)).toEqual([['person_name', 'fill'], ['phone', 'fill'], ['purpose', 'fill'], ['description', 'blank']])
+  expect(s.rows.find((r) => r.field === 'phone')!.needsCheck).toBe(true)
+  expect(s.rows.find((r) => r.field === 'description')!.reason).toBe('missing')
+  expect(s).toMatchObject({ canFill: true, anyNew: true })
 })
 
-test('accept puts the suggestion in (the phone as 10 digits); edit puts the agent\'s text; skip changes nothing', () => {
-  let d = decide(empty, item(empty, 'person_name'), 'accepted', 'r1')
-  d = decide(d, item(d, 'phone'), 'accepted', 'r1')
-  d = decide(d, item(d, 'purpose'), 'accepted', 'r1')  // the purpose of visit fills in from the recording too
-  expect(d).toMatchObject({ name: 'Ravi Kumar', phone: '9876543210', purpose: 'Home loan to build a new house', other: 'kept' })
-  d = decide(d, item(d, 'description'), 'edited', 'r1', { edited: 'Needs a home loan' })
-  expect(d.description).toBe('Needs a home loan')
-  const skipped = decide(empty, item(empty, 'person_name'), 'skipped', 'r1')
-  expect(skipped.name).toBe('')
-  expect(skipped.review).toEqual({ recordingId: 'r1', decisions: { person_name: 'skipped' } })
-  expect(d.review!.decisions).toEqual({ person_name: 'accepted', phone: 'accepted', purpose: 'accepted', description: 'edited' })
+test('Fill puts the heard values into the empty fields only (the phone as 10 digits)', () => {
+  const d = fillForm(empty, SUGGESTIONS, 'r1')
+  expect(d).toMatchObject({ name: 'Ravi Kumar', phone: '9876543210', purpose: 'Home loan to build a new house', description: '', other: 'kept' })
+  expect(d.review).toEqual({
+    recordingId: 'r1', status: 'filled', kept: {}, check: ['phone'],
+    filled: { person_name: 'Ravi Kumar', phone: '9876543210', purpose: 'Home loan to build a new house' },
+    before: { person_name: '', phone: '', purpose: '' },
+  })
 })
 
-test('replacing a value already in the form needs a confirmation', () => {
+test('a field the agent already typed is kept, and the heard value is offered as Use', () => {
   const typed: Draft = { ...empty, name: 'R. Kumar' }
-  const it = item(typed, 'person_name')
-  expect(it.needsConfirm).toBe(true)
-  expect(() => decide(typed, it, 'accepted', 'r1')).toThrow(/Confirm/)
-  expect(decide(typed, it, 'accepted', 'r1', { confirmed: true }).name).toBe('Ravi Kumar')
+  expect(kinds(typed)[0]).toEqual(['person_name', 'kept'])
+  const d = fillForm(typed, SUGGESTIONS, 'r1')
+  expect(d.name).toBe('R. Kumar')
+  expect(d.review!.kept).toEqual({ person_name: 'Ravi Kumar' })
+  expect(heardFor(d.review, 'person_name', d.name)).toBe('Ravi Kumar')
+  expect(voiceHint(d.review, 'person_name', d.name)).toBeNull()
 })
 
-test('a field the agent typed after the recording is protected the same way', () => {
-  let d = decide(empty, item(empty, 'person_name'), 'skipped', 'r1')
-  d = { ...d, name: 'Typed later' }
-  const it = item(d, 'person_name')
-  expect(it.decision).toBe('skipped')
-  expect(it.needsConfirm).toBe(true)
-  expect(() => decide(d, it, 'accepted', 'r1')).toThrow()
+test('Use puts the heard value in, and Undo puts the typed value back', () => {
+  const typed: Draft = { ...empty, name: 'R. Kumar', phone: '9123456780' }
+  let d = fillForm(typed, SUGGESTIONS, 'r1')
+  d = applyHeard(d, 'phone')
+  expect(d.phone).toBe('9876543210')
+  expect(heardFor(d.review, 'phone', d.phone)).toBeNull()
+  expect(voiceHint(d.review, 'phone', d.phone)).toBe('check')  // a number said in words: check it
+  expect(heardFor(d.review, 'person_name', d.name)).toBe('Ravi Kumar')  // the other typed field still offers Use
+  const back = undoFill(d)
+  expect(back).toMatchObject({ name: 'R. Kumar', phone: '9123456780', purpose: '', review: null })
 })
 
-test('the same value already in the form needs nothing (formats ignored)', () => {
+test('Use does nothing when there is no heard value for that field', () => {
+  const d = fillForm(empty, SUGGESTIONS, 'r1')
+  expect(applyHeard(d, 'person_name')).toBe(d)
+  expect(applyHeard(empty, 'person_name')).toBe(empty)
+})
+
+test('the same value already in the form is left alone (formats ignored)', () => {
   const d: Draft = { ...empty, name: '  ravi   kumar ', phone: '+91 98765-43210' }
-  expect(item(d, 'person_name')).toMatchObject({ same: true, needsConfirm: false })
-  expect(item(d, 'phone')).toMatchObject({ same: true, needsConfirm: false })
+  expect(kinds(d).slice(0, 2)).toEqual([['person_name', 'same'], ['phone', 'same']])
+  const filled = fillForm(d, SUGGESTIONS, 'r1')
+  expect(filled).toMatchObject({ name: '  ravi   kumar ', phone: '+91 98765-43210' })
+  expect(filled.review!.kept).toEqual({})
+  expect(heardFor(filled.review, 'person_name', filled.name)).toBeNull()
 })
 
-test('accepting a blank field does nothing', () => {
-  expect(decide(empty, item(empty, 'description'), 'accepted', 'r1')).toBe(empty)
+test('filled fields are marked until the agent edits them; Undo keeps the agent\'s edit', () => {
+  let d = fillForm(empty, SUGGESTIONS, 'r1')
+  expect(voiceHint(d.review, 'person_name', d.name)).toBe('filled')
+  expect(voiceHint(d.review, 'description', d.description)).toBeNull()  // nothing heard, nothing filled
+  d = { ...d, name: 'Ravi Kumar S' }
+  expect(voiceHint(d.review, 'person_name', d.name)).toBeNull()
+  const back = undoFill(d)
+  expect(back).toMatchObject({ name: 'Ravi Kumar S', phone: '', purpose: '', review: null, other: 'kept' })
 })
 
-test('decisions belong to one recording: another recording starts its review afresh', () => {
-  const d = decide(empty, item(empty, 'person_name'), 'skipped', 'r1')
-  expect(item(d, 'person_name', 'r2').decision).toBeNull()
-  const d2 = decide(d, item(d, 'phone', 'r2'), 'skipped', 'r2')
-  expect(d2.review).toEqual({ recordingId: 'r2', decisions: { phone: 'skipped' } })
+test('Undo shows the summary again, and a second Fill works the same', () => {
+  const back = undoFill(fillForm(empty, SUGGESTIONS, 'r1'))
+  expect(back).toEqual(empty)
+  expect(fillForm(back, SUGGESTIONS, 'r1').name).toBe('Ravi Kumar')
+  expect(undoFill(empty)).toBe(empty)
+})
+
+test('Not now hides the suggestions without changing the form; Show brings them back', () => {
+  const d = dismiss(empty, 'r1')
+  expect(d).toMatchObject({ name: '', phone: '', review: { recordingId: 'r1', status: 'dismissed' } })
+  expect(voiceHint(d.review, 'person_name', '')).toBeNull()
+  expect(heardFor(d.review, 'person_name', '')).toBeNull()
+  expect(show(d).review).toBeNull()
+})
+
+test('nothing new to fill: every field is blank, the same, or typed', () => {
+  const blank = SUGGESTIONS.map((s) => ({ ...s, status: 'blank' as const, value: null, reason: 'missing' }))
+  expect(summary(blank, empty)).toMatchObject({ canFill: false, anyNew: false })
+  const same: Draft = { ...empty, name: 'Ravi Kumar', phone: '9876543210', purpose: 'home loan to build a new house' }
+  expect(summary(SUGGESTIONS, same)).toMatchObject({ canFill: false, anyNew: false })
+  const typed: Draft = { ...same, name: 'Someone else' }
+  expect(summary(SUGGESTIONS, typed)).toMatchObject({ canFill: false, anyNew: true })  // still offered: Use under the name
+})
+
+test('a review belongs to one recording: another recording starts afresh', () => {
+  const d = fillForm(empty, SUGGESTIONS, 'r1')
+  const again = fillForm({ ...d, name: '', phone: '', purpose: '' }, SUGGESTIONS, 'r2')
+  expect(again.review!.recordingId).toBe('r2')
+  expect(dismiss(d, 'r2').review).toMatchObject({ recordingId: 'r2', status: 'dismissed', filled: {} })
+})
+
+test('a review saved by app 1.7.0 (per-field decisions) is read as none', () => {
+  expect(readReview({ recordingId: 'r1', decisions: { person_name: 'accepted' } })).toBeNull()
+  expect(readReview(null)).toBeNull()
+  expect(readReview('junk')).toBeNull()
+  const r = fillForm(empty, SUGGESTIONS, 'r1').review
+  expect(readReview(JSON.parse(JSON.stringify(r)))).toEqual(r)
+  expect(readReview({ recordingId: 'r1', status: 'dismissed' })).toEqual({ recordingId: 'r1', status: 'dismissed', filled: {}, before: {}, kept: {}, check: [] })
 })
 
 test('a result is applied only to its own draft, and never after that draft was submitted', () => {
