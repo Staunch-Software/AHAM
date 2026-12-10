@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 import asyncio
+import re
 from contextlib import asynccontextmanager
 
 from app.api.deps import scope_guard
@@ -51,6 +52,9 @@ IMPORT_BODY = 11 * 1024 * 1024  # roster, attendance, login register, bulk entri
 IMPORT_PATHS = ("/api/v1/imports/", "/api/v1/irr/disbursements")
 # an Excel export posts the rows on screen: allow a large table
 EXPORT_BODY = 20 * 1024 * 1024
+# attached documents (a phone photo, a scanned multi-page PDF): the upload limit, plus room for the multipart form
+DOCUMENT_UPLOAD_PATH = re.compile(r"^/api/v1/entries/[^/]+/documents(/raw)?/?$")
+MULTIPART_OVERHEAD = 256 * 1024
 
 
 @app.middleware("http")
@@ -61,9 +65,13 @@ async def limit_body_size(request: Request, call_next):
     path = request.url.path
     is_upload = request.method == "PUT" and path.startswith("/api/v1/uploads/")
     is_recording = request.method == "PUT" and path.startswith("/api/v1/recordings/")
-    limit = settings.max_upload_bytes if is_upload else settings.max_recording_bytes if is_recording else (
+    is_document = request.method == "POST" and DOCUMENT_UPLOAD_PATH.match(path) is not None
+    limit = settings.max_upload_bytes + MULTIPART_OVERHEAD if is_document else settings.max_upload_bytes if is_upload else settings.max_recording_bytes if is_recording else (
         IMPORT_BODY if path.startswith(IMPORT_PATHS) else EXPORT_BODY if path == "/api/v1/exports/xlsx" else MAX_JSON_BODY)
     if declared and declared.isdigit() and int(declared) > limit:
+        if is_document:
+            mb = settings.max_upload_bytes // (1024 * 1024)
+            return JSONResponse({"detail": f"The file is larger than {mb} MB. Upload fewer pages at a time"}, status_code=413)
         return JSONResponse({"detail": "Request body too large"}, status_code=413)
     return await call_next(request)
 

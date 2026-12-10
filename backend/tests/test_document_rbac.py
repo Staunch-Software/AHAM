@@ -90,3 +90,41 @@ async def test_document_raw_upload_for_mobile(client, tenant_a, clock):
         content=b"data",
     )
     assert res_bad.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_document_upload_allows_files_over_one_megabyte(client, tenant_a, clock):
+    """A phone photo or a scanned multi-page PDF is several MB: the body-size guard gives document uploads the upload
+    limit, not the 1 MB JSON limit (which answered "Request body too large" to most document scans)."""
+    from app.core.config import get_settings
+
+    f = Flow(client, tenant_a)
+    e = await f.entry("so1", day="2026-10-20")
+    eid = e["id"]
+    big = b"\x00" * (3 * 1024 * 1024)
+
+    res = await client.post(
+        f"/api/v1/entries/{eid}/documents/raw",
+        headers={**(await f("so1")), "Content-Type": "application/octet-stream"},
+        params={"category": "income", "file_name": "statement.bin"},
+        content=big,
+    )
+    assert res.status_code == 201, res.text
+    assert res.json()["size_bytes"] == len(big)
+
+    res_form = await client.post(
+        f"/api/v1/entries/{eid}/documents",
+        headers=await f("bm1"),
+        data={"category": "income"},
+        files={"file": ("statement.bin", io.BytesIO(big), "application/octet-stream")},
+    )
+    assert res_form.status_code == 201, res_form.text
+
+    too_big = b"\x00" * (get_settings().max_upload_bytes + 1024 * 1024)
+    res_big = await client.post(
+        f"/api/v1/entries/{eid}/documents/raw",
+        headers={**(await f("so1")), "Content-Type": "application/octet-stream"},
+        params={"category": "income", "file_name": "huge.bin"},
+        content=too_big,
+    )
+    assert res_big.status_code == 413

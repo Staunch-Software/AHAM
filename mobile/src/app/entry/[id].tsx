@@ -1,12 +1,15 @@
 import { Redirect, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { useCallback, useEffect, useState } from 'react'
-import { Image, Linking, ScrollView, StyleSheet, View } from 'react-native'
+import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Banner, Button, Card, Chip, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
 import { api, serverUrl } from '@/lib/api'
 import { CameraDenied } from '@/lib/photos'
 import { getEntry, type LocalEntry, type LocalPhoto, type LocalRecording, photosOf, recordingsOfDraft } from '@/lib/db'
-import { type AttachedDoc, captureDocumentPhoto, DOC_CATEGORIES, listDocuments, uploadDocument } from '@/lib/documents'
+import {
+  type AttachedDoc, DOC_CATEGORIES, formatBytes, listDocuments, MAX_SCAN_PAGES, pickDocumentFiles, type PickedFile,
+  scanDocumentPage, type ScanPage, uploadPickedFile, uploadScan,
+} from '@/lib/documents'
 import { voiceNoteText } from '@/lib/recordings'
 import { categoryLabel } from '@/lib/rules'
 import { useSession } from '@/lib/session'
@@ -50,11 +53,19 @@ export default function EntryScreen() {
   }, [serverId])
 
   // Attached documents (KYC, income proof, property docs): same feature the Branch Manager has on the web dashboard.
+  // Pick the type, then Scan (camera, several pages joined into one PDF) or Upload (PDFs, photos, Word/Excel files).
   const [docs, setDocs] = useState<AttachedDoc[]>([])
   const [docCategory, setDocCategory] = useState(DOC_CATEGORIES[0]!.value)
+  const [docSubType, setDocSubType] = useState(DOC_CATEGORIES[0]!.subTypes[0]!)
+  const [scanPages, setScanPages] = useState<ScanPage[]>([])
+  const [pickedFiles, setPickedFiles] = useState<PickedFile[]>([])
   const [docBusy, setDocBusy] = useState(false)
+  const [docProgress, setDocProgress] = useState<string | null>(null)
   const [docError, setDocError] = useState<string | null>(null)
+  const [docOk, setDocOk] = useState<string | null>(null)
   const [docBase, setDocBase] = useState('')
+  const docCat = DOC_CATEGORIES.find((c) => c.value === docCategory) ?? DOC_CATEGORIES[0]!
+  const pendingCount = (scanPages.length ? 1 : 0) + pickedFiles.length
 
   const loadDocs = useCallback(() => {
     if (!serverId) return
@@ -64,19 +75,86 @@ export default function EntryScreen() {
   useEffect(() => { loadDocs() }, [loadDocs])
   useEffect(() => { serverUrl().then(setDocBase) }, [])
 
-  const attachDocument = async () => {
-    if (!serverId) return
+  const chooseCategory = (value: string) => {
+    setDocCategory(value)
+    setDocSubType(DOC_CATEGORIES.find((c) => c.value === value)?.subTypes[0] ?? '')
+  }
+
+  const docFail = (e: unknown, fallback: string) =>
+    setDocError(e instanceof CameraDenied ? e.message : (e as Error)?.message || fallback)
+
+  const scanPage = async () => {
+    if (scanPages.length >= MAX_SCAN_PAGES) {
+      setDocError(`A scan can have up to ${MAX_SCAN_PAGES} pages. Attach these, then scan the rest`)
+      return
+    }
     setDocError(null)
+    setDocOk(null)
     setDocBusy(true)
     try {
-      const photo = await captureDocumentPhoto()
-      if (!photo) return
-      const category = DOC_CATEGORIES.find((c) => c.value === docCategory)!
-      await uploadDocument(serverId, photo, { category: category.value, sub_type: category.subTypes[0] })
-      loadDocs()
+      const page = await scanDocumentPage()
+      if (page) setScanPages((p) => [...p, page])
     } catch (e) {
-      setDocError(e instanceof CameraDenied ? e.message : (e as Error)?.message || 'Could not attach the document')
+      docFail(e, 'Could not open the camera')
     } finally {
+      setDocBusy(false)
+    }
+  }
+
+  const pickFiles = async () => {
+    setDocError(null)
+    setDocOk(null)
+    setDocBusy(true)
+    try {
+      const files = await pickDocumentFiles()
+      if (files.length) setPickedFiles((f) => [...f, ...files])
+    } catch (e) {
+      docFail(e, 'Could not open the files')
+    } finally {
+      setDocBusy(false)
+    }
+  }
+
+  const discardPending = () => { setScanPages([]); setPickedFiles([]); setDocError(null) }
+
+  /** Uploads the scan (as one document) and each chosen file (one document each); whatever fails stays to retry. */
+  const attachPending = async () => {
+    if (!serverId || !pendingCount) return
+    setDocError(null)
+    setDocOk(null)
+    setDocBusy(true)
+    const meta = { category: docCat.value, sub_type: docSubType || undefined }
+    const total = pendingCount
+    let done = 0
+    const failed: string[] = []
+    try {
+      if (scanPages.length) {
+        setDocProgress(`Uploading 1 of ${total}…`)
+        try {
+          await uploadScan(serverId, scanPages, meta)
+          setScanPages([])
+          done++
+        } catch (e) {
+          failed.push(`Scan: ${(e as Error)?.message || 'upload failed'}`)
+        }
+      }
+      const left: PickedFile[] = []
+      for (const f of pickedFiles) {
+        setDocProgress(`Uploading ${done + failed.length + 1} of ${total}…`)
+        try {
+          await uploadPickedFile(serverId, f, meta)
+          done++
+        } catch (e) {
+          left.push(f)
+          failed.push(`${f.name}: ${(e as Error)?.message || 'upload failed'}`)
+        }
+      }
+      setPickedFiles(left)
+      if (failed.length) setDocError(failed.join('\n'))
+      if (done) setDocOk(`${done} document${done > 1 ? 's' : ''} attached as ${docSubType || docCat.label}`)
+      loadDocs()
+    } finally {
+      setDocProgress(null)
       setDocBusy(false)
     }
   }
@@ -295,6 +373,7 @@ export default function EntryScreen() {
         <Card style={{ gap: 10 }}>
           <T tone="h2">Attached Documents{docs.length > 0 ? ` (${docs.length})` : ''}</T>
           {docError && <Banner tone="error" icon="alert-circle-outline">{docError}</Banner>}
+          {docOk && <Banner tone="ok" icon="check-circle-outline">{docOk}</Banner>}
 
           {docs.length > 0 && (
             <View style={{ gap: 8 }}>
@@ -302,7 +381,7 @@ export default function EntryScreen() {
                 <Row key={d.id} style={{ justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: C.line, paddingBottom: 8 }}>
                   <View style={{ flex: 1, marginRight: 8 }}>
                     <T style={{ fontFamily: F.medium }}>{d.sub_type || d.category.toUpperCase()}</T>
-                    <T tone="small">{d.file_name} · {d.uploaded_by_name ? `By ${d.uploaded_by_name}` : 'Uploaded'}</T>
+                    <T tone="small">{d.file_name} · {formatBytes(d.size_bytes)} · {d.uploaded_by_name ? `By ${d.uploaded_by_name}` : 'Uploaded'}</T>
                   </View>
                   <Button title="View" variant="secondary" onPress={() => Linking.openURL(`${docBase}${d.url}`)} />
                 </Row>
@@ -310,14 +389,74 @@ export default function EntryScreen() {
             </View>
           )}
 
-          <T tone="label">Document type</T>
+          <T tone="label">1. Document type</T>
           <Row style={{ flexWrap: 'wrap', gap: 8 }}>
             {DOC_CATEGORIES.map((c) => (
-              <Chip key={c.value} label={c.label} selected={docCategory === c.value} onPress={() => setDocCategory(c.value)} />
+              <Chip key={c.value} label={c.label} selected={docCategory === c.value} onPress={() => chooseCategory(c.value)} />
             ))}
           </Row>
 
-          <Button title="Scan Document" icon="camera-outline" variant="gold" busy={docBusy} onPress={attachDocument} />
+          <T tone="label">2. Which document</T>
+          <Row style={{ flexWrap: 'wrap', gap: 8 }}>
+            {docCat.subTypes.map((t) => (
+              <Chip key={t} label={t} selected={docSubType === t} onPress={() => setDocSubType(t)} />
+            ))}
+          </Row>
+
+          <T tone="label">3. Scan with the camera or upload from the phone</T>
+          <Row style={{ gap: 8 }}>
+            <Button style={{ flex: 1 }} title={scanPages.length ? 'Add Page' : 'Scan'} icon="camera-outline" variant="gold"
+              disabled={docBusy} onPress={scanPage} />
+            <Button style={{ flex: 1 }} title="Upload" icon="paperclip" variant="secondary" disabled={docBusy} onPress={pickFiles} />
+          </Row>
+          <T tone="small">Scan: take each page; all pages are joined into one PDF. Upload: PDF, photos, Word or Excel; choose several at once.</T>
+
+          {scanPages.length > 0 && (
+            <View style={st.tray}>
+              <T style={{ fontFamily: F.medium, color: C.navy900 }}>
+                Scanned pages ({scanPages.length}){scanPages.length > 1 ? ' · will be one PDF' : ''}
+              </T>
+              <ScrollView horizontal contentContainerStyle={{ gap: 8 }}>
+                {scanPages.map((p, i) => (
+                  <View key={p.uri}>
+                    <Image source={{ uri: p.uri }} style={st.page} />
+                    <T tone="small" style={{ textAlign: 'center' }}>Page {i + 1}</T>
+                    <Pressable accessibilityLabel={`Remove page ${i + 1}`} hitSlop={8} style={st.remove}
+                      onPress={() => setScanPages((ps) => ps.filter((x) => x !== p))}>
+                      <Icon name="close" size={14} color={C.white} />
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+
+          {pickedFiles.length > 0 && (
+            <View style={st.tray}>
+              <T style={{ fontFamily: F.medium, color: C.navy900 }}>Chosen files ({pickedFiles.length})</T>
+              {pickedFiles.map((f, i) => (
+                <Row key={`${f.uri}-${i}`} style={{ gap: 8, alignItems: 'center' }}>
+                  <Icon name={f.mime === 'application/pdf' ? 'file-pdf-box' : f.mime.startsWith('image/') ? 'file-image-outline' : 'file-document-outline'} />
+                  <View style={{ flex: 1 }}>
+                    <T numberOfLines={1}>{f.name}</T>
+                    <T tone="small">{formatBytes(f.size)}</T>
+                  </View>
+                  <Pressable accessibilityLabel={`Remove ${f.name}`} hitSlop={8}
+                    onPress={() => setPickedFiles((fs) => fs.filter((_, j) => j !== i))}>
+                    <Icon name="close-circle-outline" color={C.muted} />
+                  </Pressable>
+                </Row>
+              ))}
+            </View>
+          )}
+
+          {pendingCount > 0 && (
+            <Row style={{ gap: 8 }}>
+              <Button style={{ flex: 1 }} title="Discard" variant="ghost" disabled={docBusy} onPress={discardPending} />
+              <Button style={{ flex: 2 }} title={docProgress ?? `Attach ${pendingCount} document${pendingCount > 1 ? 's' : ''}`}
+                icon="cloud-upload-outline" busy={docBusy} onPress={attachPending} />
+            </Row>
+          )}
         </Card>
       )}
     </ScrollView>
@@ -326,4 +465,8 @@ export default function EntryScreen() {
 
 const st = StyleSheet.create({
   kv: { paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: C.line },
+  tray: { gap: 8, padding: 10, borderRadius: 12, borderWidth: 1, borderColor: C.line, backgroundColor: C.navy50 },
+  page: { width: 72, height: 96, borderRadius: 6, backgroundColor: C.line },
+  remove: { position: 'absolute', top: 4, right: 4, width: 22, height: 22, borderRadius: 11, alignItems: 'center',
+    justifyContent: 'center', backgroundColor: 'rgba(23,21,58,0.75)' },
 })

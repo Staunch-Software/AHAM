@@ -8,7 +8,7 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "no-referrer"
-		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
 		# Google Maps (Field map page) needs its own script, tile images, XHR and a worker; everything else stays same-origin.
 		# NOTE: the Maps allow-list below follows Google's CSP guide but has not been exercised with a real key yet.
 		Content-Security-Policy "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; img-src 'self' data: https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://*.ggpht.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://maps.googleapis.com; font-src 'self' https://fonts.gstatic.com; worker-src blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
