@@ -1,3 +1,4 @@
+import asyncio
 from datetime import datetime, timezone
 import logging
 import uuid
@@ -13,10 +14,19 @@ from app.core.db import get_session
 from app.models.documents import EntryDocument
 from app.models.org import User
 from app.services.document_text import extract
+from app.services.file_types import (
+    ACCEPTED_TEXT, EXTENSIONS, INLINE, content_disposition, fit_name, sniff_document,
+)
 from app.storage.base import get_storage, key_prefix, region_branch_segments, sign_document_url, verify_document_sig
 
 log = logging.getLogger("fieldsync.documents")
 router = APIRouter(tags=["documents"])
+# OCR (and the optional summary) runs off the request loop, two documents at a time, so one large upload never
+# stalls the API or fills the server's memory with several at once (Checkmarx scan, problem B)
+_OCR_SLOTS = asyncio.Semaphore(2)
+
+
+_SAFE_HEADERS = {"X-Content-Type-Options": "nosniff"}
 
 
 def _doc_dict(d: EntryDocument, uploader_name: str | None = None) -> dict:
@@ -64,7 +74,6 @@ async def _create_document(
     entry,
     content: bytes,
     filename: str,
-    mime: str,
     category: str,
     sub_type: str | None,
     notes: str | None,
@@ -76,21 +85,26 @@ async def _create_document(
     if len(content) > max_bytes:
         raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, f"File exceeds {max_bytes // (1024 * 1024)}MB limit")
 
+    # the type is read from the file itself; what the uploader says it is is never trusted (scan findings 29, 30)
+    mime = sniff_document(content, filename or "")
+    if mime is None:
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, f"This file type is not accepted. {ACCEPTED_TEXT}")
+
     doc_id = uuid.uuid4()
-    clean_filename = "".join(c for c in (filename or f"doc_{doc_id}.jpg") if c.isalnum() or c in ".-_ ")
+    clean_filename = fit_name("".join(c for c in (filename or f"doc_{doc_id}") if c.isalnum() or c in ".-_ "), mime)
     now = datetime.now(timezone.utc)
     region_code, branch_code = await region_branch_segments(session, entry.branch_id)
     entry_ref = "".join(c for c in (entry.entry_code or str(entry.id)) if c.isalnum() or c in "-_")
     prefix = f"{key_prefix(now.year, region_code, branch_code, now.month)}/{entry_ref}"
-    ext = clean_filename.rsplit(".", 1)[-1].lower() if "." in clean_filename else "bin"
-    storage_key = f"{prefix}/{doc_id}.{ext}"
+    storage_key = f"{prefix}/{doc_id}.{EXTENSIONS[mime][0]}"
 
     get_storage().put(storage_key, content)
 
     clean_category = category.lower().strip()
     extracted: dict = {}
     try:
-        extracted = extract(content, mime or "application/octet-stream", clean_category)
+        async with _OCR_SLOTS:
+            extracted = await asyncio.to_thread(extract, content, mime, clean_category)
     except Exception:
         log.exception("OCR/summarize failed for document %s (entry %s); stored without extracted text", doc_id, entry.id)
 
@@ -102,7 +116,7 @@ async def _create_document(
         category=clean_category,
         sub_type=sub_type.strip() if sub_type else None,
         file_name=clean_filename,
-        mime_type=mime or "application/octet-stream",
+        mime_type=mime,
         size_bytes=len(content),
         storage_key=storage_key,
         notes=notes.strip() if notes else None,
@@ -132,8 +146,7 @@ async def upload_document(
     e = await get_scoped_entry(session, user, entry_id)
     content = await file.read()
     doc = await _create_document(
-        session, user, e, content, file.filename or f"doc_{uuid.uuid4()}.jpg",
-        file.content_type or "application/octet-stream", category, sub_type, notes,
+        session, user, e, content, file.filename or f"doc_{uuid.uuid4()}", category, sub_type, notes,
     )
     return _doc_dict(doc, user.full_name)
 
@@ -153,8 +166,7 @@ async def upload_document_raw(
     (the mobile app's own upload style, which never sends multipart/form-data)."""
     e = await get_scoped_entry(session, user, entry_id)
     content = await request.body()
-    mime = request.headers.get("content-type") or "application/octet-stream"
-    doc = await _create_document(session, user, e, content, file_name or f"doc_{uuid.uuid4()}.jpg", mime, category, sub_type, notes)
+    doc = await _create_document(session, user, e, content, file_name or f"doc_{uuid.uuid4()}", category, sub_type, notes)
     return _doc_dict(doc, user.full_name)
 
 
@@ -201,12 +213,18 @@ async def view_document(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Document file missing from storage")
 
     data = store.read(doc.storage_key)
+    # Only PDFs and photos are shown in the browser. Anything else, including a document stored before the type was
+    # read from the file, is a plain download that the browser never runs (scan findings 29, 30).
+    inline = doc.mime_type in INLINE
     return Response(
         content=data,
-        media_type=doc.mime_type,
+        media_type=doc.mime_type if inline else "application/octet-stream",
         headers={
-            "Content-Disposition": f'inline; filename="{doc.file_name}"',
+            "Content-Disposition": content_disposition("inline" if inline else "attachment", doc.file_name),
             "Cache-Control": "private, max-age=300",
+            **_SAFE_HEADERS,
+            # a sandboxed photo cannot run anything; a PDF is left to the browser's own viewer, which a sandbox blocks
+            **({} if doc.mime_type == "application/pdf" and inline else {"Content-Security-Policy": "sandbox"}),
         },
     )
 
@@ -233,9 +251,11 @@ async def download_document(
     data = store.read(doc.storage_key)
     return Response(
         content=data,
-        media_type=doc.mime_type,
+        media_type=doc.mime_type if doc.mime_type in EXTENSIONS else "application/octet-stream",
         headers={
-            "Content-Disposition": f'attachment; filename="{doc.file_name}"',
+            "Content-Disposition": content_disposition("attachment", doc.file_name),
             "Cache-Control": "private, max-age=60",
+            "Content-Security-Policy": "sandbox",
+            **_SAFE_HEADERS,
         },
     )

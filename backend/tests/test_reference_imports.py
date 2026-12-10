@@ -100,6 +100,43 @@ async def test_roster_never_reroles_call_centre_or_admin(client, tenant_a):
     assert people[0]["role"] == "caller"
 
 
+async def test_hr_cannot_grant_or_change_admin_portal_accounts(client, tenant_a):
+    """Checkmarx scan, problem A: HR imports the roster but does not manage users, so a roster row can neither give an
+    HR & Admin portal role (HR itself included) nor change such an account. A System admin still can."""
+    from sqlalchemy import select
+    from app.core.db import SessionLocal
+    from app.models import User
+
+    mon = await as_(client, tenant_a, "monitor")
+    tag = tenant_a["tag"]
+    csv = ("Emp ID,Name,Role,Exit date\n"
+           f"{tenant_a['monitor_code']},Monitor,System admin,\n"      # HR making itself System admin
+           f"{tenant_a['admin_code']},Admin,System admin,01-01-2026\n"  # locking the System admin out
+           f"N1{tag},New Admin,System admin,\n"                      # a new System admin with a password
+           f"N2{tag},New MIS,MIS,\n"
+           f"N3{tag},New Caller,Caller,\n")                           # call-centre staff: still allowed
+    r = await client.post("/api/v1/imports/roster", headers=mon, files=_csv(csv), data={"issue_passwords": "true"})
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["summary"]["created"] == 1 and out["summary"]["errors"] == 4
+    assert [c["emp_code"] for c in out["credentials"]] == [f"N3{tag}"]
+    msgs = {e["row"]: e["message"] for e in out["errors"]}
+    assert "HR & Admin portal account" in msgs[2] and "HR & Admin portal account" in msgs[3]
+    assert "Only a System admin can give the System admin role" in msgs[4]
+    assert "Only a System admin can give the MIS (Credit / Ops) role" in msgs[5]
+    async with SessionLocal() as s:
+        users = {u.employee_code: u for u in (await s.execute(select(User).where(
+            User.company_id == tenant_a["company_id"]))).scalars()}
+    assert users[tenant_a["monitor_code"]].role == "sankalp_monitor"
+    assert users[tenant_a["admin_code"]].role == "admin" and users[tenant_a["admin_code"]].exit_date is None
+    assert f"N1{tag}" not in users and f"N2{tag}" not in users and users[f"N3{tag}"].role == "caller"
+
+    # a System admin (who manages users) may give the role
+    admin = await as_(client, tenant_a, "admin")
+    r = await client.post("/api/v1/imports/roster", headers=admin, files=_csv(f"Emp ID,Name,Role\nN4{tag},Second Admin,System admin\n"))
+    assert r.json()["summary"] == {"created": 1, "updated": 0, "unchanged": 0, "errors": 0}, r.text
+
+
 async def test_attendance_long_and_wide(client, tenant_a):
     mon = await as_(client, tenant_a, "monitor")
     long = f"Emp ID,Date,Status\n{tenant_a['so1_code']},2026-10-15,P\n{tenant_a['so1_code']},16/10/2026,AB\nNOBODY,2026-10-15,P\n"

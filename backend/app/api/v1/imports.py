@@ -20,7 +20,7 @@ from app.core.db import get_session
 from app.api.v1.entries import EntryLocation, add_entry, converted_lead
 from app.models import Attendance, Branch, Cluster, Company, CpSubtype, EntryEvent, ImportBatch, Region, SankalpEntry, User
 from app.security.passwords import hash_password, temporary_password, unusable_password_hash
-from app.security.rbac import ROLES
+from app.security.rbac import ROLES, has_perm, portal_of
 from app.services.periods import tz_of
 from app.services.phone import clean_phone, is_valid_phone
 from app.services.reference import audit
@@ -140,6 +140,9 @@ async def import_roster(
     existing = {u.employee_code.upper(): u for u in (await s.execute(select(User).where(User.company_id == cid))).scalars().all()}
     emails = {u.email: u for u in (await s.execute(select(User).where(User.email.is_not(None)))).scalars().all()}
     role_by_label = {norm_header(r.label): k for k, r in ROLES.items()} | {norm_header(k): k for k in ROLES}
+    # HR imports field and call-centre staff. Giving or changing an HR & Admin portal account (HR, MIS, System admin)
+    # is for those who manage users: otherwise HR could make itself System admin through a roster row.
+    may_manage_users = has_perm(user.role, "users.manage")
 
     errors: list[dict] = []
     seen: dict[str, int] = {}
@@ -181,6 +184,15 @@ async def import_roster(
                 err("designation", designation or "", "Cannot tell the role from this designation. Use one of "
                     + ", ".join(sorted(cfg.designation_roles)) + " (Settings: designation roles), or fill the Role column")
                 continue
+        if not may_manage_users:
+            if prior and portal_of(prior.role) == "admin":
+                err("emp_code", code, "This is an HR & Admin portal account. Only a System admin can change it "
+                    "(Employees). Leave this row out")
+                continue
+            if portal_of(role) == "admin":
+                err("role" if role_cell else "designation", role_cell or designation or "",
+                    f"Only a System admin can give the {ROLES[role].label} role. Leave this row out, or ask a System admin")
+                continue
         place: dict[str, Any] = {}
         bad = False
         for key, table in (("branch", branches), ("cluster", clusters), ("region", regions)):
@@ -212,8 +224,11 @@ async def import_roster(
             err(need, "", f"A {ROLES[role].label} must be placed in a {need}: fill the {col[need]} column")
             continue
         email = (text(pick(row, ROSTER_COLUMNS["email"]), 200) or "").lower() or None
-        if email and email in emails and emails[email].employee_code.upper() != code:
-            err("email", email, f"This email already belongs to {emails[email].employee_code}. "
+        other = emails.get(email) if email else None
+        if other and (other.company_id != cid or other.employee_code.upper() != code):
+            # another company's account is never named
+            owner = other.employee_code if other.company_id == cid else "another account"
+            err("email", email, f"This email already belongs to {owner}. "
                 "Each person needs their own email, or leave it empty")
             continue
         values = {

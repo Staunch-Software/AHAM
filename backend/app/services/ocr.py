@@ -4,6 +4,8 @@ The output keeps each page's lines with their position and confidence, so a late
 the reader was of it. The original file is never changed.
 """
 import io
+import math
+from collections.abc import Iterator
 
 import pypdfium2 as pdfium
 import pytesseract
@@ -14,13 +16,37 @@ from app.core.config import get_settings
 ENGINE = "tesseract"
 PDF_MIME = "application/pdf"
 PDF_DPI = 300
+# Limits for one document, so a crafted file cannot fill the server's memory (Checkmarx scan, problem B): only the
+# first pages are read (the app's scanner makes at most 15), and no page is drawn larger than an A3 page at 300 DPI.
+MAX_PAGES = 15
+MAX_PAGE_PIXELS = 18_000_000
 
 
-def _page_images(content: bytes, mime: str) -> list[Image.Image]:
+class TooLarge(ValueError):
+    """The image is too large to read safely; the document is kept without its text."""
+
+
+def _page_images(content: bytes, mime: str) -> Iterator[Image.Image]:
+    """The pages one at a time, so only one is in memory while it is read."""
     if mime == PDF_MIME:
         pdf = pdfium.PdfDocument(content)
-        return [pdf[i].render(scale=PDF_DPI / 72).to_pil().convert("RGB") for i in range(len(pdf))]
-    return [Image.open(io.BytesIO(content)).convert("RGB")]
+        try:
+            for i in range(min(len(pdf), MAX_PAGES)):
+                page = pdf[i]
+                try:
+                    w, h = page.get_size()  # points (1/72 inch)
+                    scale = min(PDF_DPI / 72, math.sqrt(MAX_PAGE_PIXELS / max(w * h, 1.0)))
+                    img = page.render(scale=scale).to_pil().convert("RGB")
+                finally:
+                    page.close()
+                yield img
+        finally:
+            pdf.close()
+        return
+    img = Image.open(io.BytesIO(content))  # reads only the header: the size is known before anything is decoded
+    if img.width * img.height > MAX_PAGE_PIXELS:
+        raise TooLarge(f"image of {img.width}x{img.height} pixels")
+    yield img.convert("RGB")
 
 
 def _lines(img: Image.Image, languages: str) -> list[dict]:

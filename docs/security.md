@@ -59,3 +59,20 @@ Medium and Low findings are fixed and pinned by `backend/tests/test_security_sca
 **To deploy scan 3:** add `JWT_PRIVATE_KEY` to `.env.prod` first (the stack will not start without it), then rebuild
 both images (`up -d --build`: the backend for V-01/V-03, the web image for the Caddyfile and `index.html`). No new APK
 is needed and nobody has to sign in again.
+
+## Checkmarx Fusion SAST scan, 10 December 2026: what was done
+
+The source scan reported 94 findings (15 Critical, 33 High, 37 Medium, 9 Low). Each was checked against the code. Three
+are real, and checking them found two more problems the scanner did not report. Those five are fixed and pinned by
+`backend/tests/test_security_scan4.py` and `test_reference_imports.py`. The rest are false alarms (for example the
+Alembic template, operator command-line tools, and values that come from server settings) or small hardening items.
+The full list, with the reason for each verdict, is in `docs/checkmarx-scan-2026-12-10.md`.
+
+| # | Problem | Response |
+|---|---|---|
+| 29, 30 | Uploaded documents were served back as the type the uploader claimed (High) | **Fixed.** The type is read from the file's first bytes (`app/services/file_types.py`). Accepted: PDF, JPEG, PNG, WebP, GIF, BMP, TIFF, HEIC, Word and Excel. Anything else, including HTML, SVG and scripts, gets 415 with a plain message. The stored type and file extension are the detected ones. The view link shows only PDFs and photos in the browser (photos with `Content-Security-Policy: sandbox`); everything else, including documents stored before this fix, is sent as a download (`application/octet-stream`, `attachment`). File names in any script now work (`filename*=UTF-8''…`). |
+| 59 | Any signed-in user could tie up the server with one large Excel export (Medium) | **Fixed.** At most 80 columns, 100,000 rows, 2,000,000 cells, and 32,767 characters a cell (Excel's own limit). The workbook is built in a background thread, two at a time. Header cells are now kept as text too, like the rows. |
+| A | HR could make itself System admin through the roster import (not reported by the scanner) | **Fixed.** Only someone with `users.manage` (the System admin) may give an HR & Admin portal role (HR, MIS, System admin) through the roster, or change such an account in any way. For anyone else those rows are refused with a reason, and the rest of the file is imported. A matching email in another company no longer shows that company's Emp ID. |
+| B | One PDF could fill the server's memory during OCR (not reported by the scanner) | **Fixed.** OCR reads at most 15 pages, one page at a time, each drawn at no more than 18 megapixels (A4 keeps the full 300 DPI). A photo larger than that is skipped from its header, before it is decoded. OCR runs in a background thread, two documents at a time. |
+
+**To deploy:** rebuild the backend (`up -d --build`). No database change, no new environment value and no new APK are needed.
