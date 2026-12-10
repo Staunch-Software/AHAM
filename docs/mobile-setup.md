@@ -1,7 +1,7 @@
 # Mobile app (React Native, Expo) — setup, build, behaviour
 
 The Sales Officer app lives in `mobile/` (Expo SDK 58, React Native 0.88, TypeScript, Expo Router). The previous Flutter
-app is kept in `archive/mobile-flutter/` for reference only; it is not built or tested any more.
+app was removed in December 2026; it remains in the git history (first commit) if it is ever needed.
 
 **App name / id:** "AHAM Sankalp", Android package `com.aham.sankalp`. It installs **beside** the old FieldSync app.
 Before uninstalling the old app on a phone, open it once online so anything still waiting there is sent.

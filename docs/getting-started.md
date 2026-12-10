@@ -9,7 +9,6 @@ Windows 11 (PowerShell); macOS/Linux notes are given where the commands differ.
 | `backend/` | FastAPI server, Alembic database migrations, backend tests |
 | `admin-web/` | The three web portals (React, Vite, TypeScript, Tailwind): Management, Call centre, HR & Admin |
 | `mobile/` | AHAM Sankalp app for Sales Officers (React Native, Expo SDK 58) |
-| `archive/mobile-flutter/` | The previous Flutter app, kept for reference only (not built) |
 | `database/seed/` | Regions and branches (Annex A) used by the seed and bootstrap commands |
 | `infrastructure/` | Dockerfiles, production proxy config (Caddy), backup script |
 | `docs/` | Business rules, roles, architecture, deployment, testing, security, design system |
