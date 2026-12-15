@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import current_user_any, require_perm
 from app.api.v1.entries import get_scoped_entry
 from app.core.config import get_settings
-from app.core.db import get_session
+from app.core.db import SessionLocal, get_session
 from app.models.documents import EntryDocument
 from app.models.org import User
 from app.services.document_text import extract
@@ -101,13 +101,6 @@ async def _create_document(
     get_storage().put(storage_key, content)
 
     clean_category = category.lower().strip()
-    extracted: dict = {}
-    try:
-        async with _OCR_SLOTS:
-            extracted = await asyncio.to_thread(extract, content, mime, clean_category)
-    except Exception:
-        log.exception("OCR/summarize failed for document %s (entry %s); stored without extracted text", doc_id, entry.id)
-
     doc = EntryDocument(
         id=doc_id,
         company_id=user.company_id,
@@ -120,16 +113,40 @@ async def _create_document(
         size_bytes=len(content),
         storage_key=storage_key,
         notes=notes.strip() if notes else None,
-        ocr_text=extracted.get("ocr_text"),
-        ocr_engine=extracted.get("ocr_engine"),
-        ocr_confidence=extracted.get("ocr_confidence"),
-        ocr_processed_at=datetime.now(timezone.utc) if extracted else None,
-        summary=extracted.get("summary"),
     )
     session.add(doc)
     await session.commit()
     await session.refresh(doc)
+    # OCR (tesseract on a PDF can take minutes) runs after the reply: the phone gives up on a slow upload, and the
+    # file is already stored, so the uploader must never wait for text extraction
+    task = asyncio.create_task(_extract_later(doc_id, content, mime, clean_category))
+    _BG_TASKS.add(task)
+    task.add_done_callback(_BG_TASKS.discard)
     return doc
+
+
+_BG_TASKS: set[asyncio.Task] = set()
+
+
+async def _extract_later(doc_id: uuid.UUID, content: bytes, mime: str, category: str) -> None:
+    """Reads the document's text and fills it in on the stored row; failures leave the document without text."""
+    try:
+        async with _OCR_SLOTS:
+            extracted = await asyncio.to_thread(extract, content, mime, category)
+        if not extracted:
+            return
+        async with SessionLocal() as s:
+            d = await s.get(EntryDocument, doc_id)
+            if d is None:  # deleted before the text was ready
+                return
+            d.ocr_text = extracted.get("ocr_text")
+            d.ocr_engine = extracted.get("ocr_engine")
+            d.ocr_confidence = extracted.get("ocr_confidence")
+            d.ocr_processed_at = datetime.now(timezone.utc)
+            d.summary = extracted.get("summary")
+            await s.commit()
+    except Exception:
+        log.exception("OCR/summarize failed for document %s; stored without extracted text", doc_id)
 
 
 @router.post("/entries/{entry_id}/documents", status_code=status.HTTP_201_CREATED)
