@@ -8,6 +8,7 @@ import { tableCells } from '../../services/exporting'
 import { useAuth } from '../../services/auth'
 import { accuracyLabel, fmtDevice, fmtServer, mapUrl, validCoords } from '../../services/format'
 import type { EntryDetail as Detail } from '../../types'
+import { AttachmentViewer } from '../../components/AttachmentViewer'
 import { DocumentGallery } from '../documents/DocumentGallery'
 import { AnswerDialog } from '../branch/AnswerDialog'
 import { CorrectNumberDialog, CorrectSoDialog, TrackerDialog } from './EntryDialogs'
@@ -45,6 +46,7 @@ export default function EntryDetail() {
   const { can, path, me, portal } = useAuth()
   const nav = useNavigate()
   const [dialog, setDialog] = useState<'number' | 'so' | 'tracker' | 'answer' | null>(null)
+  const [viewIndex, setViewIndex] = useState<number | null>(null)
   const callsTableRef = useRef<HTMLTableElement>(null)
   const { data: e, isLoading, error } = useQuery({ queryKey: ['entry', id], queryFn: async () => (await api.get<Detail>(`/entries/${id}`)).data })
   if (isLoading) return <Loading />
@@ -118,9 +120,9 @@ export default function EntryDetail() {
       {e.photos.length > 0 && (
         <Card title={`Photos (${e.photos.length})`} className="mt-6" actions={<Camera size={18} className="text-slate-400" />}>
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            {e.photos.map((p) => (
+            {e.photos.map((p, i) => (
               <li key={p.photo_id} className="overflow-hidden rounded-xl border border-slate-200">
-                <a href={p.url} target="_blank" rel="noreferrer noopener"><img src={p.thumb_url} alt="Evidence photo" className="aspect-[4/3] w-full bg-slate-100 object-cover" /></a>
+                <button type="button" className="block w-full" onClick={() => setViewIndex(i)} aria-label="View photo"><img src={p.thumb_url} alt="Evidence photo" className="aspect-[4/3] w-full bg-slate-100 object-cover" /></button>
                 <div className="space-y-0.5 p-2.5 text-xs text-slate-600">
                   <p>Taken {fmtServer(p.photo_captured_at_device)}</p>
                   <p>{validCoords(p.latitude, p.longitude) ? `${p.latitude!.toFixed(5)}, ${p.longitude!.toFixed(5)} · ${accuracyLabel(p.accuracy_m)}` : 'No GPS'}</p>
@@ -129,6 +131,14 @@ export default function EntryDetail() {
               </li>
             ))}
           </ul>
+          {viewIndex !== null && (
+            <AttachmentViewer
+              items={e.photos.map((p, i) => ({ url: p.url, title: `Evidence photo ${i + 1}`, mimeType: 'image/jpeg', subtitle: p.place_name ?? undefined }))}
+              index={viewIndex}
+              onIndexChange={setViewIndex}
+              onClose={() => setViewIndex(null)}
+            />
+          )}
         </Card>
       )}
 

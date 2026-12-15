@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Download, ExternalLink, FileText, Image as ImageIcon, Plus, Trash2 } from 'lucide-react'
 import { useState } from 'react'
+import { AttachmentViewer } from '../../components/AttachmentViewer'
 import { Button, Card, ErrorBox, Skeleton } from '../../components/ui'
 import { api, errorMessage } from '../../services/api'
 import { useAuth } from '../../services/auth'
@@ -40,7 +41,7 @@ export function DocumentGallery({ entryId, entryCode, readOnly }: Props) {
   const qc = useQueryClient()
   const { me, can } = useAuth()
   const [modalOpen, setModalOpen] = useState(false)
-  const [previewDoc, setPreviewDoc] = useState<AttachedDoc | null>(null)
+  const [viewIndex, setViewIndex] = useState<number | null>(null)
 
   // Document upload/attachment is restricted exclusively to Branch Manager and Sales Officer
   const canManage = can('documents.manage') || ['branch_manager', 'sales_officer'].includes(me?.role ?? '')
@@ -156,14 +157,13 @@ export function DocumentGallery({ entryId, entryCode, readOnly }: Props) {
                 </div>
 
                 <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2 text-xs">
-                  <a
-                    href={d.url}
-                    target="_blank"
-                    rel="noreferrer"
+                  <button
+                    type="button"
+                    onClick={() => setViewIndex(docs.indexOf(d))}
                     className="inline-flex items-center gap-1 font-semibold text-brand-700 hover:text-brand-900"
                   >
                     <ExternalLink size={13} /> View
-                  </a>
+                  </button>
 
                   <div className="flex items-center gap-2">
                     <a
@@ -194,6 +194,21 @@ export function DocumentGallery({ entryId, entryCode, readOnly }: Props) {
             )
           })}
         </div>
+      )}
+
+      {viewIndex !== null && docs && (
+        <AttachmentViewer
+          items={docs.map((d) => ({
+            url: d.url,
+            title: d.file_name,
+            mimeType: d.mime_type,
+            downloadUrl: d.url.replace('/view', '/download'),
+            subtitle: d.sub_type || d.category.toUpperCase(),
+          }))}
+          index={viewIndex}
+          onIndexChange={setViewIndex}
+          onClose={() => setViewIndex(null)}
+        />
       )}
 
       {modalOpen && (
