@@ -6,7 +6,7 @@
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
-		X-Frame-Options "DENY"
+		X-Frame-Options "SAMEORIGIN"
 		Referrer-Policy "no-referrer"
 		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
 		# Google Maps (Field map page) needs its own script, tile images, XHR and a worker; everything else stays same-origin.
@@ -15,7 +15,7 @@
 		# through the DOM, which CSP allows. Google Maps adds <style> elements: it copies the nonce of a nonce-carrying
 		# <style> that the map loader (admin-web googleMaps.ts) adds, using the csp-nonce meta tag in index.html, filled
 		# in below. {http.request.uuid} is random per request and the same value everywhere within one request.
-		Content-Security-Policy "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; img-src 'self' data: https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://*.ggpht.com; style-src 'self' 'nonce-{http.request.uuid}'; connect-src 'self' https://maps.googleapis.com; font-src 'self' https://fonts.gstatic.com; worker-src blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+		Content-Security-Policy "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com; img-src 'self' data: https://maps.googleapis.com https://maps.gstatic.com https://*.googleusercontent.com https://*.ggpht.com; style-src 'self' 'nonce-{http.request.uuid}'; connect-src 'self' https://maps.googleapis.com; font-src 'self' https://fonts.gstatic.com; worker-src blob:; frame-ancestors 'self'; base-uri 'self'; form-action 'self'"
 		-Server
 		-Via
 	}

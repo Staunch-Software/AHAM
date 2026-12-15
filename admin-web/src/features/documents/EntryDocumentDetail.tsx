@@ -1,6 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft } from 'lucide-react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { AttachmentViewer } from '../../components/AttachmentViewer'
 import { Card, ErrorBox, KV, Loading, PageTitle } from '../../components/ui'
 import { api, errorMessage } from '../../services/api'
 import { useAuth } from '../../services/auth'
@@ -26,6 +28,7 @@ interface EntryDocDetail {
 export default function EntryDocumentDetail() {
   const { id = '' } = useParams()
   const { path } = useAuth()
+  const [viewIndex, setViewIndex] = useState<number | null>(null)
   const { data, isLoading, error } = useQuery({
     queryKey: ['entry-document-detail', id],
     queryFn: async () => (await api.get<EntryDocDetail>(`/entry-documents/${id}`)).data,
@@ -61,14 +64,22 @@ export default function EntryDocumentDetail() {
           <p className="text-sm text-slate-500">No photos for this entry.</p>
         ) : (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {data.photos.map((p) => (
-              <a key={p.photo_id} href={p.url} target="_blank" rel="noreferrer noopener">
+            {data.photos.map((p, i) => (
+              <button key={p.photo_id} type="button" onClick={() => setViewIndex(i)} aria-label="View photo">
                 <img src={p.thumb_url} alt="Evidence photo" className="aspect-[4/3] w-full rounded-lg bg-slate-100 object-cover" />
-              </a>
+              </button>
             ))}
           </div>
         )}
       </Card>
+      {viewIndex !== null && (
+        <AttachmentViewer
+          items={data.photos.map((p, i) => ({ url: p.url, title: `Evidence photo ${i + 1}`, mimeType: 'image/jpeg' }))}
+          index={viewIndex}
+          onIndexChange={setViewIndex}
+          onClose={() => setViewIndex(null)}
+        />
+      )}
 
       <DocumentGallery entryId={e.id} entryCode={e.entry_code} readOnly />
     </>
