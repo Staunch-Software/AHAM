@@ -79,6 +79,27 @@ export interface ServerDetail extends ServerRow {
   entry_date?: string
   count_date?: string
   history?: { kind: string; at: string; by: string | null; detail: any }[]
+  /** Km from the branch office to the meeting point (from 1.9.0; backend workers/distance.py). */
+  branch_km?: number | null
+  branch_km_method?: string | null
+  distance_status?: string | null
+  /** The SO's own entry, until a caller is assigned (from 1.9.0). */
+  editable?: boolean
+  not_editable_reason?: string | null
+  cp_subtype_id?: string | null
+}
+
+/** "12.4 km by road", or why there is no number yet. */
+export function kmText(d: Pick<ServerDetail, 'branch_km' | 'branch_km_method' | 'distance_status'>): string | null {
+  switch (d.distance_status) {
+    case 'done':
+      if (d.branch_km == null) return null
+      return `${d.branch_km.toFixed(1)} km ${d.branch_km_method === 'road' ? 'by road' : 'in a straight line'}`
+    case 'pending': return 'Working out…'
+    case 'no_gps': return 'No GPS at Submit'
+    case 'no_branch_location': return 'Branch location not set yet'
+    default: return null
+  }
 }
 
 type CloudIcon = 'cloud-clock-outline' | 'cloud-upload-outline' | 'cloud-check-outline' | 'cloud-alert'

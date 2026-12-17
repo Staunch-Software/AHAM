@@ -11,7 +11,7 @@ export interface DraftLike {
   phone: string
   purpose: string
   description: string
-  keka: string
+  keka?: string // drafts saved before 1.9.0 (the Keka photo time field was removed)
   photos: unknown[]
   voice: { mode: string | null; consentId: string | null }
   review: unknown
@@ -22,7 +22,7 @@ export interface Unfinished<D> { draft: D; leftAt: number }
 /** Anything the agent did to the form: a choice, a typed field, a photo, a recording mode or consent. */
 export function hasContent(d: DraftLike): boolean {
   return !!(d.category || d.cpSubtype || d.photos.length || d.voice.mode || d.voice.consentId || d.review
-    || [d.name, d.phone, d.purpose, d.description, d.keka].some((v) => (v ?? '').trim() !== ''))
+    || [d.name, d.phone, d.purpose, d.description].some((v) => (v ?? '').trim() !== ''))
 }
 
 /** The form goes to the top of the unfinished list (once), unless it is empty. */

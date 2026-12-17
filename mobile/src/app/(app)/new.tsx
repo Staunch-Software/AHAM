@@ -13,9 +13,9 @@ import { type Fix, getFix } from '@/lib/location'
 import { CameraDenied, deletePhotoFile, type DraftPhoto, takePhoto } from '@/lib/photos'
 import { deleteRecording, type RecordingPolicy } from '@/lib/recordings'
 import { useCached } from '@/lib/remote'
-import { CATEGORIES, type CategoryKey, cleanPhone, entryCode, istDate, kekaTime, phoneProblem } from '@/lib/rules'
+import { CATEGORIES, type CategoryKey, cleanPhone, entryCode, istDate, phoneProblem } from '@/lib/rules'
 import { useSession } from '@/lib/session'
-import { applyHeard, dismiss, type FieldId, fillForm, readReview, type Review, show as showVoice, undoFill } from '@/lib/suggestions'
+import { applyHeard, dismiss, type FieldId, fillForm, pickOther, readReview, type Review, show as showVoice, undoFill } from '@/lib/suggestions'
 import { runSync } from '@/lib/sync'
 import { C, F } from '@/lib/theme'
 
@@ -30,11 +30,11 @@ const ICONS: Record<CategoryKey, IconName> = {
  */
 interface Draft {
   draftId: string; category: CategoryKey | null; cpSubtype: string | null; name: string; phone: string; purpose: string
-  description: string; keka: string
+  description: string
   photos: DraftPhoto[]; voice: VoiceDraft; review: Review | null
 }
 const EMPTY: Draft = {
-  draftId: '', category: null, cpSubtype: null, name: '', phone: '', purpose: '', description: '', keka: '', photos: [], voice: NO_VOICE,
+  draftId: '', category: null, cpSubtype: null, name: '', phone: '', purpose: '', description: '', photos: [], voice: NO_VOICE,
   review: null,
 }
 const freshDraft = (): Draft => ({ ...EMPTY, draftId: Crypto.randomUUID() })
@@ -109,7 +109,8 @@ export default function NewEntry() {
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setD((x) => ({ ...x, [k]: v }))
   // the line under a form field that the voice note filled, or that it heard differently ("Use")
   const voiceNote = (field: FieldId, value: string) => (
-    <VoiceFieldNote review={d.review} field={field} value={value} onUse={() => setD((x) => applyHeard(x, field))} />
+    <VoiceFieldNote review={d.review} field={field} value={value} onUse={() => setD((x) => applyHeard(x, field))}
+      onPick={(other) => setD((x) => pickOther(x, field, other))} />
   )
   // A customer who is already a converted lead (TCS lead ID or login) is not entered again: checked here while
   // online, and again by the server when the entry is sent (an offline entry is refused then, with the reason).
@@ -127,8 +128,6 @@ export default function NewEntry() {
     }, 400)
     return () => { live = false; clearTimeout(t) }
   }, [typedPhone, phoneOk])
-  let kekaError: string | null = null
-  try { kekaTime(d.keka) } catch (e) { kekaError = (e as Error).message }
   const errors = {
     category: !d.category ? 'Choose who you met' : null,
     cpSubtype: d.category === 'contact_point' && !d.cpSubtype ? 'Choose the CP sub-type' : null,
@@ -136,7 +135,6 @@ export default function NewEntry() {
     phone: phoneProblem(d.phone) ?? alreadyLead,
     purpose: !d.purpose.trim() ? 'Write the purpose of the visit' : null,
     description: !d.description.trim() ? 'Write what was discussed in the meeting' : null,
-    keka: kekaError,
   }
   const valid = Object.values(errors).every((e) => !e)
   const show = (k: keyof typeof errors) => (touched ? errors[k] : null)
@@ -168,7 +166,6 @@ export default function NewEntry() {
         idempotency_key: Crypto.randomUUID(), client_entry_id: localId, category: d.category,
         cp_subtype_id: d.category === 'contact_point' ? d.cpSubtype : null,
         person_name: d.name.trim(), phone: d.phone.trim(), purpose: d.purpose.trim(), description: d.description.trim(),
-        keka_photo_time: kekaTime(d.keka),
         photo_ids: d.photos.map((p) => p.id), submitted_at_device: submittedAt.toISOString(), device_tz_offset_min: -submittedAt.getTimezoneOffset(),
         device_clock_at_last_contact: lastContact,
         location: { latitude: fix.latitude, longitude: fix.longitude, accuracy_m: fix.accuracy_m, fix_at_device: fix.fix_at, status: fix.status },
@@ -226,7 +223,7 @@ export default function NewEntry() {
         {me && (
           <VoiceCard ownerId={me.id} draftId={d.draftId} values={{ name: d.name, phone: d.phone, purpose: d.purpose, description: d.description }}
             review={d.review} voice={d.voice} policy={policy.data} setVoice={(v) => set('voice', v)}
-            onFill={(recordingId, suggestions) => setD((x) => fillForm(x, suggestions, recordingId))}
+            onFill={(recordingId, suggestions, edits) => setD((x) => fillForm(x, suggestions, recordingId, edits))}
             onUndo={() => setD(undoFill)} onDismiss={(recordingId) => setD((x) => dismiss(x, recordingId))} onShow={() => setD(showVoice)} />
         )}
 
@@ -253,8 +250,6 @@ export default function NewEntry() {
               placeholder="What was discussed: needs, loan amount, property, documents, next steps" />
             {voiceNote('description', d.description)}
           </View>
-          <Field label="Keka photo time (optional)" value={d.keka} onChangeText={(t) => set('keka', t.replace(/[^0-9:]/g, ''))} keyboardType="numbers-and-punctuation"
-            maxLength={5} placeholder="HH:MM" error={d.keka ? kekaError : null} hint="When your Keka attendance photo was taken" />
         </Card>
 
         <Card>

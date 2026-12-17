@@ -1,13 +1,13 @@
-import { Redirect, useLocalSearchParams } from 'expo-router'
+import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
 import { useCallback, useEffect, useState } from 'react'
 import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native'
-import { Banner, Button, Card, Chip, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
+import { Banner, Button, Card, Chip, Field, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
 import { api, serverUrl } from '@/lib/api'
 import { CameraDenied } from '@/lib/photos'
 import { getEntry, type LocalEntry, type LocalPhoto, type LocalRecording, photosOf, recordingsOfDraft } from '@/lib/db'
 import {
-  type AttachedDoc, DOC_CATEGORIES, formatBytes, listDocuments, MAX_SCAN_PAGES, pickDocumentFiles, type PickedFile,
+  type AttachedDoc, DOC_CATEGORIES, docSubType, MAX_DOC_NAME, OTHERS, formatBytes, listDocuments, MAX_SCAN_PAGES, pickDocumentFiles, type PickedFile,
   scanDocumentPage, type ScanPage, uploadPickedFile, uploadScan,
 } from '@/lib/documents'
 import { voiceNoteText } from '@/lib/recordings'
@@ -15,7 +15,7 @@ import { categoryLabel } from '@/lib/rules'
 import { useSession } from '@/lib/session'
 import { runSync, useSyncStatus } from '@/lib/sync'
 import { C, F } from '@/lib/theme'
-import { type ServerDetail, STATE_PILL, statusText } from '@/lib/entryView'
+import { kmText, type ServerDetail, STATE_PILL, statusText } from '@/lib/entryView'
 
 const KV = ({ k, v }: { k: string; v?: string | null }) => (
   <View style={st.kv}>
@@ -48,15 +48,17 @@ export default function EntryScreen() {
   }, [id])
 
   useEffect(() => { load() }, [load, sync.lastRunAt])
-  useEffect(() => {
+  // again on coming back to the screen, so an edit shows at once
+  useFocusEffect(useCallback(() => {
     if (serverId) api<ServerDetail>('GET', `/entries/${serverId}`).then(setServer).catch(() => {})
-  }, [serverId])
+  }, [serverId]))
 
   // Attached documents (KYC, income proof, property docs): same feature the Branch Manager has on the web dashboard.
   // Pick the type, then Scan (camera, several pages joined into one PDF) or Upload (PDFs, photos, Word/Excel files).
   const [docs, setDocs] = useState<AttachedDoc[]>([])
   const [docCategory, setDocCategory] = useState(DOC_CATEGORIES[0]!.value)
-  const [docSubType, setDocSubType] = useState(DOC_CATEGORIES[0]!.subTypes[0]!)
+  const [docType, setDocType] = useState(DOC_CATEGORIES[0]!.subTypes[0]!)
+  const [docName, setDocName] = useState('') // the document's name when the type is Others
   const [scanPages, setScanPages] = useState<ScanPage[]>([])
   const [pickedFiles, setPickedFiles] = useState<PickedFile[]>([])
   const [docBusy, setDocBusy] = useState(false)
@@ -77,7 +79,7 @@ export default function EntryScreen() {
 
   const chooseCategory = (value: string) => {
     setDocCategory(value)
-    setDocSubType(DOC_CATEGORIES.find((c) => c.value === value)?.subTypes[0] ?? '')
+    setDocType(DOC_CATEGORIES.find((c) => c.value === value)?.subTypes[0] ?? '')
   }
 
   const docFail = (e: unknown, fallback: string) =>
@@ -120,10 +122,12 @@ export default function EntryScreen() {
   /** Uploads the scan (as one document) and each chosen file (one document each); whatever fails stays to retry. */
   const attachPending = async () => {
     if (!serverId || !pendingCount) return
-    setDocError(null)
     setDocOk(null)
+    let subType: string
+    try { subType = docSubType(docType, docName) } catch (e) { setDocError((e as Error).message); return }
+    setDocError(null)
     setDocBusy(true)
-    const meta = { category: docCat.value, sub_type: docSubType || undefined }
+    const meta = { category: docCat.value, sub_type: subType || undefined }
     const total = pendingCount
     let done = 0
     const failed: string[] = []
@@ -151,7 +155,7 @@ export default function EntryScreen() {
       }
       setPickedFiles(left)
       if (failed.length) setDocError(failed.join('\n'))
-      if (done) setDocOk(`${done} document${done > 1 ? 's' : ''} attached as ${docSubType || docCat.label}`)
+      if (done) setDocOk(`${done} document${done > 1 ? 's' : ''} attached as ${subType || docCat.label}`)
       loadDocs()
     } finally {
       setDocProgress(null)
@@ -165,10 +169,11 @@ export default function EntryScreen() {
   const loc = body?.location ?? server?.location
   const pill = local ? STATE_PILL[local.state] : STATE_PILL.accepted
 
-  const personName = local?.person_name ?? server?.person_name ?? '—'
-  const phone = local?.phone ?? server?.phone ?? ''
+  // the server's values first: the SO may have edited the entry since it was sent
+  const personName = server?.person_name ?? local?.person_name ?? '—'
+  const phone = server?.phone ?? local?.phone ?? ''
   const entryCode = local?.server_code ?? server?.entry_code ?? local?.entry_code ?? '—'
-  const category = local?.category ?? server?.category ?? ''
+  const category = server?.category ?? local?.category ?? ''
   const attempts = server?.attempts ?? []
   const connectedAttempt = attempts.slice().reverse().find((a) => a.outcome === 'Connected' && a.answers)
   const latestAttempt = attempts[attempts.length - 1]
@@ -210,6 +215,13 @@ export default function EntryScreen() {
             onPress={() => Linking.openURL(`tel:${phone}`)}
             style={{ marginTop: 8 }}
           />
+        )}
+        {server?.editable && serverId && (
+          <Button title="Edit entry" icon="pencil-outline" variant="secondary" testID="entry-edit"
+            onPress={() => router.push({ pathname: '/entry/edit/[id]', params: { id: serverId, ...(local ? { local: local.local_id } : {}) } })} />
+        )}
+        {server && !server.editable && server.not_editable_reason && (
+          <T tone="small">{server.not_editable_reason}</T>
         )}
       </Card>
 
@@ -307,8 +319,8 @@ export default function EntryScreen() {
       {/* Field Work & What You Recorded Card */}
       <Card style={{ gap: 6 }}>
         <T tone="h2">Meeting Details</T>
-        {(body?.purpose || server?.purpose) && <KV k="Purpose of visit" v={body?.purpose || server?.purpose} />}
-        <KV k="Meeting discussion" v={body?.description || server?.description} />
+        {(server?.purpose || body?.purpose) && <KV k="Purpose of visit" v={server?.purpose || body?.purpose} />}
+        <KV k="Meeting discussion" v={server?.description || body?.description} />
         {voice && <KV k="Voice note" v={voiceNoteText(voice)} />}
         {server?.cp_subtype_label && <KV k="CP sub-type" v={server.cp_subtype_label} />}
         {(body?.keka_photo_time || server?.keka_photo_time) && (
@@ -327,6 +339,7 @@ export default function EntryScreen() {
           }
         />
         {(server?.place_name || loc?.place_name) && <KV k="Place" v={server?.place_name || loc?.place_name} />}
+        {server && kmText(server) && <KV k={`From ${server.branch_name ?? 'your'} branch office`} v={kmText(server)} />}
         {local?.received_at && <KV k="Reached the server" v={new Date(local.received_at).toLocaleString()} />}
       </Card>
 
@@ -399,9 +412,13 @@ export default function EntryScreen() {
           <T tone="label">2. Which document</T>
           <Row style={{ flexWrap: 'wrap', gap: 8 }}>
             {docCat.subTypes.map((t) => (
-              <Chip key={t} label={t} selected={docSubType === t} onPress={() => setDocSubType(t)} />
+              <Chip key={t} label={t} selected={docType === t} onPress={() => setDocType(t)} />
             ))}
           </Row>
+          {docType === OTHERS && (
+            <Field label="Document name" value={docName} onChangeText={setDocName} maxLength={MAX_DOC_NAME}
+              placeholder="For example Ration card" hint="Shown as the document's type" />
+          )}
 
           <T tone="label">3. Scan with the camera or upload from the phone</T>
           <Row style={{ gap: 8 }}>

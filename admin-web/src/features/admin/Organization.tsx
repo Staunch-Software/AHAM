@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Building2, Pencil, Plus, Search, TriangleAlert } from 'lucide-react'
+import { Building2, ExternalLink, MapPin, Pencil, Plus, Search, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Badge, Button, Card, Dialog, ErrorBox, ExportBar, Field, Input, PageTitle, Select, Table, Td } from '../../components/ui'
 import { api, errorMessage } from '../../services/api'
+import { latLngText, mapsLink, outsideIndia, parseLatLng } from '../../services/distance'
 import { nameOf, useBranches, useClusters, useRegions } from '../../services/meta'
 import type { Branch, Cluster, Region } from '../../types'
 
@@ -14,14 +15,19 @@ function EditDialog({ editing, onClose }: { editing: Editing; onClose: () => voi
   const { data: regions } = useRegions()
   const { data: clusters } = useClusters()
   const it = editing.item as (Partial<Branch> & Partial<Cluster>) | undefined
-  const [v, setV] = useState({ name: it?.name ?? '', code: it?.code ?? '', region_id: it?.region_id ?? '', cluster_id: it?.cluster_id ?? '', address: it?.address ?? '', status: it?.status ?? 'active' })
+  const [v, setV] = useState({ name: it?.name ?? '', code: it?.code ?? '', region_id: it?.region_id ?? '', cluster_id: it?.cluster_id ?? '', address: it?.address ?? '', location: latLngText(it?.latitude, it?.longitude), status: it?.status ?? 'active' })
   const set = (k: keyof typeof v) => (e: { target: { value: string } }) => setV({ ...v, [k]: e.target.value })
   const url = `/${editing.kind === 'branch' ? 'branches' : `${editing.kind}s`}`
+  // the branch office location, for the km from the office to each meeting point
+  let point: ReturnType<typeof parseLatLng> = null
+  let pointError: string | null = null
+  try { point = parseLatLng(v.location) } catch (e) { pointError = (e as Error).message }
   const m = useMutation({
     mutationFn: async () => {
       const body: Record<string, unknown> = { name: v.name.trim(), code: v.code.trim() }
       if (editing.kind !== 'region') body.region_id = v.region_id || null
-      if (editing.kind === 'branch') Object.assign(body, { cluster_id: v.cluster_id || null, address: v.address.trim() || null })
+      if (editing.kind === 'branch') Object.assign(body, { cluster_id: v.cluster_id || null, address: v.address.trim() || null,
+        latitude: point?.lat ?? null, longitude: point?.lng ?? null })
       if (it) body.status = v.status
       return it ? api.patch(`${url}/${it.id}`, body) : api.post(url, body)
     },
@@ -37,10 +43,27 @@ function EditDialog({ editing, onClose }: { editing: Editing; onClose: () => voi
         {editing.kind !== 'region' && <Field label="Region"><Select value={v.region_id} onChange={set('region_id')}><option value="">—</option>{regions?.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}</Select></Field>}
         {editing.kind === 'branch' && <Field label="Cluster (optional)"><Select value={v.cluster_id} onChange={set('cluster_id')}><option value="">No cluster</option>{clusters?.filter((c) => !v.region_id || c.region_id === v.region_id).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>}
         {editing.kind === 'branch' && <div className="sm:col-span-2"><Field label="Address"><Input value={v.address} onChange={set('address')} /></Field></div>}
+        {editing.kind === 'branch' && (
+          <div className="sm:col-span-2">
+            <Field label="Branch office location (latitude, longitude)" error={pointError ?? undefined}
+              hint="Type 13.0827, 80.2707 or paste a Google Maps link to the office. Used for the km from the branch to each meeting point.">
+              <Input value={v.location} onChange={set('location')} placeholder="13.0827, 80.2707" aria-label="Branch office location" />
+            </Field>
+            {point && (
+              <p className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-slate-600">
+                <MapPin size={13} aria-hidden="true" />{point.lat}, {point.lng}
+                <a className="inline-flex items-center gap-0.5 font-medium text-brand-700 hover:underline" href={mapsLink(point)} target="_blank" rel="noreferrer noopener">
+                  Check in Google Maps<ExternalLink size={12} aria-hidden="true" />
+                </a>
+                {outsideIndia(point) && <span className="text-amber-700">This is outside India: check that the latitude comes first.</span>}
+              </p>
+            )}
+          </div>
+        )}
         {it && <Field label="Status"><Select value={v.status} onChange={set('status')}><option value="active">Active</option><option value="inactive">Inactive</option></Select></Field>}
       </div>
       {editing.kind === 'branch' && <p className="mt-3 text-xs text-slate-500">A branch's region follows its cluster. Moving a branch to another region moves its future entries, scopes and reports with it.</p>}
-      <div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={m.isPending || !v.name.trim() || !v.code.trim()} onClick={() => m.mutate()}>Save</Button></div>
+      <div className="mt-5 flex justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancel</Button><Button disabled={m.isPending || !v.name.trim() || !v.code.trim() || !!pointError} onClick={() => m.mutate()}>Save</Button></div>
     </Dialog>
   )
 }
@@ -208,11 +231,11 @@ export default function Organization() {
               </div>
               <ExportBar
                 name="Branches"
-                header={['Branch', 'Branch code', 'Region', 'Cluster', 'Branch Manager', 'Status']}
+                header={['Branch', 'Branch code', 'Region', 'Cluster', 'Branch Manager', 'Status', 'Office location']}
                 rows={async () => filteredBranches.map((b) => [
                   b.name, b.code, nameOf(regions, b.region_id), nameOf(clusters, b.cluster_id),
                   heads?.branches[b.id]?.join(', ') || (b.region_id && heads?.regions[b.region_id]?.length ? 'No BM: RBH answers' : 'No BM, no RBH'),
-                  b.status
+                  b.status, latLngText(b.latitude, b.longitude) || 'Not set'
                 ])}
                 className="!border-b-0 !bg-transparent !p-0"
               />
@@ -220,7 +243,7 @@ export default function Organization() {
           }
         >
           <Table
-            head={['Branch', 'Branch code', 'Region', 'Cluster', 'Branch Manager', 'Status', '']}
+            head={['Branch', 'Branch code', 'Region', 'Cluster', 'Branch Manager', 'Status', 'Location set', '']}
             maxHeight="h-full flex-1"
             containerClassName="flex-1 min-h-0 flex flex-col"
             className="flex-1 min-h-0"
@@ -233,12 +256,16 @@ export default function Organization() {
                 <Td>{nameOf(clusters, b.cluster_id)}</Td>
                 <Td><Head names={heads?.branches[b.id]} none={b.region_id && heads?.regions[b.region_id]?.length ? 'No BM: RBH answers' : 'No BM, no RBH'} /></Td>
                 <Td><Badge value={b.status} /></Td>
+                <Td>{b.latitude != null && b.longitude != null
+                  ? <a className="inline-flex items-center gap-1 text-xs font-medium text-green-700 hover:underline" href={mapsLink({ lat: b.latitude, lng: b.longitude })}
+                      target="_blank" rel="noreferrer noopener" title={latLngText(b.latitude, b.longitude)}><MapPin size={12} aria-hidden="true" />Yes</a>
+                  : <span className="rounded-full bg-gold-100 px-2 py-0.5 text-xs font-medium text-gold-700">Not set</span>}</Td>
                 <Td><Button small variant="ghost" aria-label={`Edit ${b.name}`} onClick={() => setEditing({ kind: 'branch', item: b })}><Pencil size={14} aria-hidden="true" /></Button></Td>
               </tr>
             ))}
             {!filteredBranches.length && (
               <tr>
-                <td colSpan={7} className="px-4 py-4 text-center text-xs text-slate-500">No branches match.</td>
+                <td colSpan={8} className="px-4 py-4 text-center text-xs text-slate-500">No branches match.</td>
               </tr>
             )}
           </Table>

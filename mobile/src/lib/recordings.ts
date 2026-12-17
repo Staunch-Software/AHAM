@@ -18,6 +18,7 @@ export const LANGUAGES: { code: string; label: string }[] = [
 /** AAC in an M4A file, 16 kHz mono: what Speech-to-Text works with, and small (~0.5 MB a minute). */
 export const RECORDING_OPTIONS: RecordingOptions = {
   extension: '.m4a', sampleRate: 16000, numberOfChannels: 1, bitRate: 64000,
+  isMeteringEnabled: true, // the level (dBFS) in the recorder state: the mic check and the level bar
   android: { extension: '.m4a', outputFormat: 'mpeg4', audioEncoder: 'aac', sampleRate: 16000 },
   ios: { ...RecordingPresets.HIGH_QUALITY.ios, sampleRate: 16000 },
   web: RecordingPresets.HIGH_QUALITY.web,
@@ -31,6 +32,11 @@ export interface RecordingPolicy {
   recording_consent_notice_version: string
 }
 
+export { levelOf, type LevelSample, micCheck, type MicState } from './micCheck'
+
+export const MIC_OFF_TEXT = "We can't hear anything, so the recording was stopped and not kept. Turn on Microphone access (swipe down " +
+  'from the top of the screen), end any call that is using the mic, then tap Record again.'
+
 export class MicDenied extends Error {}
 
 /** Asks for the microphone only when the agent starts a recording. */
@@ -39,6 +45,11 @@ export async function ensureMic(): Promise<void> {
   if (!perm.granted && perm.canAskAgain) perm = await requestRecordingPermissionsAsync()
   if (!perm.granted) throw new MicDenied('Allow microphone access in Settings to record. You can still fill the form by hand.')
   await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
+}
+
+/** Deletes a recording that is not kept (the mic heard nothing). */
+export function discardTemp(uri: string | null) {
+  try { if (uri) { const f = new File(uri); if (f.exists) f.delete() } } catch { /* already gone */ }
 }
 
 export async function releaseMic() {

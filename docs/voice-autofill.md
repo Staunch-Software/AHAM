@@ -38,18 +38,28 @@ its place) or *Discard* (its photos and recordings are deleted, after a confirma
    - checks the size and SHA-256;
    - converts the audio with ffmpeg and splits it into pieces of 55 seconds or less (cut at quiet moments);
    - sends each piece to synchronous `Recognize`;
-   - asks Gemini for structured suggestions;
+   - asks Gemini for structured suggestions: for each field the final value, the other values said for it
+     (`alternatives`), a confidence, and a one-line `note` for the SO;
    - validates every value:
-     - the quoted excerpt must really be in the transcript;
+     - the quoted excerpt must really be in the transcript. A phone number may instead appear in digits anywhere in
+       the transcript;
      - phone numbers must pass the app's phone rules;
-     - two different numbers leave the field blank;
+     - when more than one number was said, the chosen one is kept and marked for checking, and the others are
+       offered as alternatives. If Gemini chose none, the field stays blank but the numbers heard are still offered;
      - unknown fields are dropped.
-7. **Review (app 1.8.0).**
+7. **Review (app 1.8.0; Edit and other values from 1.8.1).**
    - The Voice card lists what was heard for each field, with one **Fill the form** button and **Not now**.
+   - Under the list: **Fill the form**, then **Edit** and **Not now**. **Edit** turns every field in the card into
+     an edit box at once, holding the heard value. The SO corrects what is wrong and taps Fill the form; **Cancel**
+     drops the changes. A changed value needs no check, and it replaces text the SO had typed in that field. A box
+     left as it was is no change. Emptying a box leaves that field out.
+   - Gemini's note shows in amber under the value (for example, that the customer corrected the SO's read-back).
+     Other values that were heard show as *Also heard* chips; one tap puts that value in instead.
    - Fill puts the heard values into the **empty** fields only (the phone as 10 digits). A field the SO already typed
      is kept; under it the app shows *Voice heard: … · Use*, and Use puts the heard value in.
-   - Each filled field is marked *From voice note – check it* (*check the number* for a number said in words) until
-     the SO edits it. The SO edits in the normal form fields.
+   - Each filled field is marked *From voice note – check it* (*check the number with the customer* when the number
+     was corrected, said in words, or another number was heard) until the SO edits it. The *Also heard* chips stay
+     under the field, and a tap swaps the value. The SO can also edit in the normal form fields.
    - One **Undo** puts back what the fields held before. A field the SO changed after the fill keeps the SO's text.
    - Nothing is filled in by itself, and the review is saved with the draft, so it survives the app closing.
 8. **Late results.**
@@ -71,10 +81,42 @@ Form version `sankalp-entry-2` (app 1.6.0) has four fields. It has no loan field
 - Recordings from app 1.5.0 keep form version `sankalp-entry-1` (name, phone, description), so a purpose is never
   suggested for them. Their description is now also a detailed summary.
 - Every value still needs a quoted excerpt that is really in the transcript. For the purpose and the discussion the
-  excerpt is the sentence the value is mainly based on.
-- Gemini sometimes returns the quoted words of a non-Latin script garbled (seen with Malayalam) although the values
-  are right. When no field can be kept for that reason, the server asks Gemini once more and checks the new answer
-  the same way. It never asks a third time.
+  excerpt is the sentence the value is mainly based on. A phone number written in digits in the transcript is proof
+  by itself.
+- **Reasoning over the whole conversation (December 2026).** Gemini is told to read the whole transcript first and
+  work out each field the way an experienced loan officer who heard it would:
+  - who is speaking: the agent greets, introduces themselves and reads values back; the customer answers. The
+    agent's own name, the company, or a relative who is only mentioned is never the contact name;
+  - speech-recognition mistakes are read past using the context ("home lone", "twenty five lack"), and numbers and
+    amounts said in words in any Indian language or English are understood ("இருபது லட்சம்", "pachees lakh",
+    "double nine");
+  - corrections and changes of mind: the latest corrected or confirmed fact wins for every field: the number,
+    the spelling of a name, the loan amount, the income, the purpose (first a flat, then building on their own
+    plot). Only the final facts are used, and the note says what changed;
+  - the customer is the authority on their own details. When the SO reads a number back wrongly and the customer
+    corrects it, the customer's number wins, even if the SO repeats the wrong one afterwards;
+  - a clear "yes / correct" after a read-back settles it, and partial corrections ("the last digits are 210") are
+    applied;
+  - in a dictation the SO's latest correction wins;
+  - for the WhatsApp number, a separate WhatsApp number the customer gives (a son's, say) wins over their own mobile;
+  - a field is left empty only when it was not mentioned and cannot be worked out; otherwise Gemini gives its best
+    value with the alternatives and a note;
+  - names are written as on a form (English letters, each word capitalised, first name and surname joined, no
+    Sir / Anna / ji); the purpose is one line from the customer's final decision, with the amount; the discussion
+    is written for the loan officer who follows up, with amounts the Indian way (Rs. 20 lakh, Rs. 30,000 a month).
+  Tested live with made-up conversations in Tamil, Tanglish, English and Hindi: a wrong read-back, a number said in
+  Tamil words and then corrected, a son's WhatsApp number, a change of plan with the amount and the income
+  corrected, the agent's own name and the husband's name as traps, a name given in parts, the agent's dictation
+  with a self-correction, no number said, and a prompt injection. Each time the right final values were chosen.
+- **Server clean-up of Gemini's answer.** Invisible characters (zero-width spaces Gemini sometimes puts before
+  "₹") are removed from every value, and an amount's ₹ sign (once garbled by Gemini as "‹") is written as "Rs.". In the meeting discussion, sentences that only say what was not discussed
+  ("No other details about income were discussed") and sentences that repeat a mobile number are dropped.
+- A brief Gemini overload (seen when several recordings are read at once) is tried once more in the same call
+  after 2 seconds, so the transcript is not thrown away and the job does not go back in the queue.
+- Gemini runs at its **default temperature**. With temperature 0 and the answer schema, Gemini 3 often garbled the
+  quoted Tamil words (4 of 6 calls in a test, all 6 fine at the default), so no field could be proved.
+- If a quoted excerpt still cannot be found (seen with Malayalam), the server asks Gemini once more and keeps, field
+  by field, whichever answer could be proved. It never asks a third time.
 - Long discussions are cut at 2,000 characters, at the end of a sentence.
 - `purpose` is a column of `sankalp_entries` (migration `c8e2f4a6b0d3`). Entries from older apps and bulk uploads
   without a *Purpose of visit* column have none. The admin entry page, the call screen and the document viewer
@@ -199,9 +241,9 @@ The backend runs migrations on start. On the phone, the SQLite database moves to
 
 | Where | Command | What it covers |
 |---|---|---|
-| backend | `backend/.venv/Scripts/python.exe -m pytest tests/test_recordings.py` | Consent and policy; upload limits, resume and checksum; isolation between companies and SOs; the job (success, back-off, `needs_action`, `unavailable`, lease recovery, stale results, delete during processing); validation (excerpt, phone, two numbers, unknown fields, prompt injection, bad JSON); one more Gemini answer when no excerpt can be read; entry link and late results; retention; no data in logs; WAV split and ffmpeg conversion |
+| backend | `backend/.venv/Scripts/python.exe -m pytest tests/test_recordings.py` | Consent and policy; upload limits, resume and checksum; isolation between companies and SOs; the job (success, back-off, `needs_action`, `unavailable`, lease recovery, stale results, delete during processing); validation (excerpt, phone, a corrected read-back, two numbers, a number said in words, name alternatives, invisible characters, summary filler and numbers, unknown fields, prompt injection, bad JSON); one more Gemini answer when an excerpt cannot be read; one more try on a brief Gemini overload; entry link and late results; retention; no data in logs; WAV split and ffmpeg conversion |
 | backend | `backend/.venv/Scripts/python.exe -m pytest tests/test_entry_purpose.py` | Purpose of visit saved and shown; older apps without it; 150-character limit; bulk upload column; form version 2 fields; purpose and discussion checked like the others; long discussion cut at a sentence |
-| mobile | `cd mobile && npx jest` | `recordingEngine.test.ts`: consent first, a declined consent sends no audio, resume after restart, offset correction, idempotent retry (one job), late result, refused, signed out, deletes. `suggestions.test.ts`: Fill puts values only into empty fields (phone as 10 digits), typed fields are kept and offered as Use, Undo restores and keeps later edits, the field marks, Not now and Show, same value, nothing new to fill, an old 1.7.0 review is ignored, results only for their own draft and never after submit. `drafts.test.ts`: New entry opens empty, an unfinished form is put aside once, Restore keeps what was in the form, Discard |
+| mobile | `cd mobile && npx jest` | `recordingEngine.test.ts`: consent first, a declined consent sends no audio, resume after restart, offset correction, idempotent retry (one job), late result, refused, signed out, deletes. `suggestions.test.ts`: Fill puts values only into empty fields (phone as 10 digits), typed fields are kept and offered as Use, Undo restores and keeps later edits, the field marks, Not now and Show, same value, nothing new to fill, an old 1.7.0 review is ignored, a value changed, picked or added in the card's edit mode (or left out by emptying it), a box left as heard is no change, the server's note and the other values heard, swapping to another value after Fill, the phone check on a number typed in the card, results only for their own draft and never after submit. `drafts.test.ts`: New entry opens empty, an unfinished form is put aside once, Restore keeps what was in the form, Discard |
 | admin web | `cd admin-web && npx vitest run && npx tsc -b --noEmit` | The settings page compiles |
 
 ## What is mocked and what is live

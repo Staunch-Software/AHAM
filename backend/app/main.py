@@ -19,6 +19,7 @@ from app.core.config import get_settings
 from app.core.db import engine
 from app.core.logging import configure_logging
 from app.workers.daily import run_daily_worker
+from app.workers.distance import run_distance_worker
 from app.workers.geocode import run_geocode_worker
 from app.workers.outbox import run_worker
 from app.workers.recordings import run_recordings_worker
@@ -31,7 +32,8 @@ settings = get_settings()
 async def lifespan(_: FastAPI):
     stop = asyncio.Event()
     tasks = [asyncio.create_task(run_worker(stop)), asyncio.create_task(run_geocode_worker(stop)),
-             asyncio.create_task(run_daily_worker(stop)), asyncio.create_task(run_recordings_worker(stop))]
+             asyncio.create_task(run_daily_worker(stop)), asyncio.create_task(run_recordings_worker(stop)),
+             asyncio.create_task(run_distance_worker(stop))]
     yield
     stop.set()
     for t in tasks:

@@ -1,5 +1,5 @@
 import { expect, test } from '@jest/globals'
-import { addDaysIso, cleanPhone, countDate, entryCode, isValidPhone, istDate, kekaTime, phoneProblem } from '../src/lib/rules'
+import { addDaysIso, cleanPhone, countDate, entryCode, isValidPhone, istDate, phoneProblem } from '../src/lib/rules'
 
 // Same cases as backend/tests/test_entry_rules.py: the phone and the server must agree.
 test.each([
@@ -32,14 +32,6 @@ test('Entry ID is built in IST and truncated to the second', () => {
   const late = new Date(Date.UTC(2026, 9, 15, 19, 0, 0)) // 00:30 IST next day
   expect(entryCode('X', late)).toBe('X-20261016-003000')
   expect(istDate(late)).toBe('2026-10-16')
-})
-
-test('Keka photo time is optional HH:MM', () => {
-  expect(kekaTime('')).toBeNull()
-  expect(kekaTime('9:05')).toBe('09:05:00')
-  expect(kekaTime('23:59')).toBe('23:59:00')
-  expect(() => kekaTime('24:00')).toThrow()
-  expect(() => kekaTime('9.05')).toThrow()
 })
 
 test('count date: Sundays and holidays move to the next working day, as on the server (4.4)', () => {

@@ -68,6 +68,29 @@ async def list_documents(
     return [_doc_dict(d, name) for d, name in rows]
 
 
+# The document groups of the attach dialogs (mobile src/lib/docTypes.ts, web DocumentAttachModal.tsx); within a group
+# the type is free text (a listed type, or the name typed for "Others")
+DOC_GROUPS = ("kyc", "income", "property", "application", "other")
+MAX_SUB_TYPE = 100
+MAX_NOTES = 2000
+
+
+def _check_meta(category: str, sub_type: str | None, notes: str | None) -> tuple[str, str | None, str | None]:
+    """The group, type and notes as stored; a 422 that says what to fix instead of a database error (scan finding 57)."""
+    group = (category or "").lower().strip()
+    if group not in DOC_GROUPS:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"Unknown document group '{category[:50]}'. Use one of: {', '.join(DOC_GROUPS)}")
+    kind = " ".join(sub_type.split()) if sub_type else None
+    if kind and len(kind) > MAX_SUB_TYPE:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            f"The document name can be up to {MAX_SUB_TYPE} characters")
+    text = notes.strip() if notes else None
+    if text and len(text) > MAX_NOTES:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, f"Notes can be up to {MAX_NOTES} characters")
+    return group, kind or None, text or None
+
+
 async def _create_document(
     session: AsyncSession,
     user: User,
@@ -79,6 +102,7 @@ async def _create_document(
     notes: str | None,
 ) -> EntryDocument:
     """Shared by both upload routes: validate the bytes, store them, and record the attachment."""
+    clean_category, clean_sub_type, clean_notes = _check_meta(category, sub_type, notes)
     if not content:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Uploaded file is empty")
     max_bytes = get_settings().max_upload_bytes
@@ -100,19 +124,18 @@ async def _create_document(
 
     get_storage().put(storage_key, content)
 
-    clean_category = category.lower().strip()
     doc = EntryDocument(
         id=doc_id,
         company_id=user.company_id,
         entry_id=entry.id,
         uploaded_by=user.id,
         category=clean_category,
-        sub_type=sub_type.strip() if sub_type else None,
+        sub_type=clean_sub_type,
         file_name=clean_filename,
         mime_type=mime,
         size_bytes=len(content),
         storage_key=storage_key,
-        notes=notes.strip() if notes else None,
+        notes=clean_notes,
     )
     session.add(doc)
     await session.commit()

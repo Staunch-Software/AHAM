@@ -191,7 +191,7 @@ export default function MapPage() {
                     <ExportBar
                       compact
                       name="Entries on the map"
-                      header={['Entry ID', 'Person met', 'Sales Officer', 'Branch', 'RAG', 'Place name', 'GPS coordinates', 'Accuracy', 'Entered on (phone time)']}
+                      header={['Entry ID', 'Person met', 'Sales Officer', 'Branch', 'RAG', 'Place name', 'Km from branch', 'GPS coordinates', 'Accuracy', 'Entered on (phone time)']}
                       rows={() => filteredMarkers.map((m) => [
                         m.entry_code,
                         m.person_name,
@@ -199,6 +199,7 @@ export default function MapPage() {
                         m.branch,
                         m.rag,
                         m.place_name ?? '',
+                        m.branch_km ?? '',
                         `${m.lat.toFixed(5)}, ${m.lng.toFixed(5)}`,
                         m.accuracy_m != null ? `±${Math.round(m.accuracy_m)} m` : '',
                         fmtServer(m.submitted_at_device),
@@ -218,7 +219,7 @@ export default function MapPage() {
                       <tr key={m.id}>
                         <Td className="whitespace-nowrap"><Link className="font-mono text-xs font-semibold text-brand-700 hover:underline" to={path(`entries/${m.id}`)}>{m.entry_code}</Link></Td>
                         <Td>{m.person_name}</Td><Td>{m.so_name}<div className="text-xs text-slate-500">{m.branch}</div></Td><Td><RagBadge value={m.rag} /></Td>
-                        <Td>{m.place_name ?? '—'}</Td>
+                        <Td>{m.place_name ?? '—'}{m.branch_km != null && <div className="text-xs text-slate-500">{m.branch_km.toFixed(1)} km from the branch{m.branch_km_method === 'road' ? ' by road' : ' (straight line)'}</div>}</Td>
                         <Td><a className="font-medium text-brand-700 underline" target="_blank" rel="noreferrer noopener" href={`https://www.google.com/maps?q=${m.lat},${m.lng}`}>{m.lat.toFixed(5)}, {m.lng.toFixed(5)}</a>
                           <div className="text-xs text-slate-500">{m.accuracy_m != null ? `±${Math.round(m.accuracy_m)} m` : '—'} · {ACCURACY_TEXT[accuracyClass(m.accuracy_m)]}</div></Td>
                         <Td>{fmtServer(m.submitted_at_device)}</Td>

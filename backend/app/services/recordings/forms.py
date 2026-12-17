@@ -25,20 +25,32 @@ class FieldSpec:
 
 _NAME = FieldSpec(
     "Contact name", "name", 200,
-    "The full name of the customer or person the agent met (never the agent's own name).")
+    "The full name of the customer the agent met, written as on a form: English letters, the usual Indian "
+    "spelling, each word capitalised (for example: Murugan Selvam, K. Lakshmi). Join the first name and the "
+    "surname or initial when they are said apart, and use the spelling the customer gives or confirms. Never the "
+    "agent's own name, the company's name, or a relative who is only mentioned. No titles or forms of address "
+    "(Sir, Madam, Mr, Mrs, Dr, Anna, Akka, Amma, Saar, ji, garu, avargal).")
 _PHONE = FieldSpec(
     "WhatsApp number", "phone", 10,
-    "The customer's 10-digit Indian mobile / WhatsApp number, digits only.")
+    "The number to reach the customer on WhatsApp: a 10-digit Indian mobile number, digits only. If the customer "
+    "gives a separate WhatsApp number, use that one.")
 _PURPOSE = FieldSpec(
     "Purpose of visit", "text", 150,
-    "One short line in English, at most 12 words, saying why the agent met this person, like a subject line "
-    "(for example: Home loan to build a new house on own plot). No names or phone numbers.")
+    "One short line in English, at most 14 words, like a subject line, from the customer's final decision: the "
+    "kind of loan and what it is for, with the amount when one was said (for example: Home loan to build a house "
+    "on own plot, about Rs. 20 lakh; Loan to buy a ready flat; Home improvement loan for roof repair; Balance "
+    "transfer of existing home loan). Work it out from the conversation even when nobody says it as one sentence. "
+    "No names or phone numbers.")
 _DISCUSSION = FieldSpec(
     "Meeting discussion", "text", 2000,
-    "A detailed summary in English of what was discussed, in plain sentences (one or two short paragraphs, at most "
-    "about 250 words): what the customer needs, the loan amount, their work and income, the property, existing "
-    "loans, documents asked for, and the next steps agreed, as far as each was said. Leave out anything that was "
-    "not said, and do not repeat the phone number. No headings, lists or markdown.")
+    "A detailed summary in English for the loan officer who follows up, in plain sentences (one or two short "
+    "paragraphs, at most about 250 words), using only the final, corrected facts: what the customer needs and why; "
+    "the loan amount; the property (what it is, where, own plot or purchase, value, stage of work); their work, "
+    "monthly income and any co-applicant; existing loans and EMIs; documents asked for; and the next step agreed, "
+    "with its day or date. Write amounts the Indian way (Rs. 20 lakh, Rs. 30,000 a month). If something that was "
+    "said stayed unclear, say so briefly. Write only about what was said, and never add a sentence about what was not "
+    "discussed (no \"No details about income or documents were discussed\"). Leave out small talk and every phone "
+    "number. No headings, lists or markdown.")
 
 FORMS: dict[str, dict[str, FieldSpec]] = {
     "sankalp-entry-1": {"person_name": _NAME, "phone": _PHONE,

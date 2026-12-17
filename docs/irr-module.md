@@ -80,35 +80,66 @@ loan accounts on every row, the duplicate rows above, and Kundrathur's region.
 | Tests | `backend/tests/test_irr_calc.py`, `test_irr_api.py`, `admin-web/tests/irr.test.tsx` |
 
 ## Disbursement Register upload
-CSV or Excel (first sheet), with a template (CSV or Excel) and **Check first** (a dry run that saves nothing). Each
-upload is kept in the upload history (`ImportBatch`, kind `disbursement`) and in the audit log.
+The upload takes **Aham's Disbursement Register export as it is**: CSV or Excel (first sheet), headings in row 1. It
+reads ten of the export's columns (it has 122) by their own headings and ignores the rest. There is a template (CSV or
+Excel) with these ten columns and made-up rows, and **Check first** (a dry run that saves nothing). Each upload is kept
+in the upload history (`ImportBatch`, kind `disbursement`) and in the audit log.
 
-| Column | Required | Also accepted as (case and punctuation do not matter) |
+| Register heading | What the app reads from it | Required |
 |---|---|---|
-| Loan account number | column yes, value may be empty | LAN, Loan account, Loan no, Account number, UNIQUE ID, … |
-| Disbursement reference | no | Tranche number, Tranche no, Disbursement no, Disb ref, … |
-| Disbursement date | yes | Disbursal date, Date of disbursement, Disb date, Date |
-| Product | yes | Product name, Product type, Loan product, Scheme, HL/NHL (a value HL or NHL is the class itself) |
-| Branch (code or name) | yes | Branch name, Branch code, Location; or a register spelling listed under IRR settings |
-| Disbursed amount (₹, > 0) | yes | Disbursement amount, Amount disbursed, Disbursed amount (Rs), Amount |
-| Tenure | column yes, value may be empty | Tenure in months, Tenure in years, Tenure, Loan tenure, Tenor. A heading that says months or years wins; a plain "Tenure" follows the setting (default **years**, as in Aham's register). Kept in months |
-| ROI % | column yes, value may be empty | ROI, Rate of interest, Interest rate, Rate, Interest. 16 or "16%", or 0.16 when **every** plain-number rate in the file is below 1 (read as fractions). **Not** "Transaction IRR" or "IRR": in Aham's process note that is amount × tenure × rate; a file with only that column is refused and told why |
-| Status | no | Disbursement status, Loan status |
-| Customer name | no | Customer, Borrower name, Applicant name |
+| LOAN CODE | Loan account (16 digits, kept as text) | column yes; value may be empty for a disbursement, needed for a reversal |
+| Disbursement Sr. no. | The loan's transaction number (1, 2, 3 … across all transaction types); Excel's 2.0 is kept as 2 | column yes, value may be empty |
+| Disbursement / Reversal Date | Disbursement date (2026-11-05 as the register writes it; 05-11-2026 also works) | yes |
+| Scheme GROUP Name | The product (Self Construction, LAP, Top Up, Co Lending - LAP, …), mapped to HL or NHL under IRR settings | yes |
+| Branch Name | Branch name or code as in Organization, or a register spelling listed under IRR settings | yes |
+| Disbursement / Reversal Amount | Amount in ₹, more than 0 | yes |
+| Loan Period | Tenure, **always in months**: the "tenure unit" setting never multiplies it by 12 | column yes, value may be empty (exception) |
+| Interest Rate | % a year: 16 or "16%", or 0.16 when **every** plain-number rate in the file is below 1 (read as fractions). **Not** "CURRENT Interest Rate", "Sanction Interest Rate", "Transaction IRR" or "IRR" | column yes, value may be empty (exception) |
+| Txn DESC | The transaction type: a disbursement, a reversal, or another row (skipped) | yes, value too |
+| BORNAME | Customer name | no |
 
-- **Same row again**: the key is loan account + disbursement reference, or loan account + date + amount when there is
-  no reference, or, for a row with **no loan account** (Aham's register has some), branch + date + amount + customer name.
-  A row already uploaded is replaced (latest upload wins), so a file uploaded twice is never counted twice. A row
-  without a loan account counts twice if its loan account is added in a later upload.
-- **Aham's register as it is** (headings UNIQUE ID, location, HL/NHL, TENURE in years, interest as fractions) is read
-  without edits; the result lists how it was read ("Every rate in 'interest' is below 1 …", "'TENURE' is read in years
-  …", "42 rows have no loan account …").
-- **Summary**: rows, new, replaced, excluded, exceptions, errors (rows not saved), saved without a loan account.
-- **Row errors** are exact: `{"row": 7, "column": "Disbursement date", "value": "31/02/2026", "message": "Not a real
-  date. Use DD-MM-YYYY, for example 05-11-2026"}` (the column as written in the file). A row with any error is not
-  saved; all its problems are listed at once. The web shows them as a table with **Download errors**.
+Only these headings are accepted; case, spaces and punctuation do not matter ("Loan Code" = "LOAN CODE"). The old
+template ("Loan account number", "Disbursement date", …) and Aham's older "HL and NHL Data" sheet (UNIQUE ID, location,
+HL/NHL, TENURE, interest) are refused with a 422 that names the missing register headings, says that the upload
+expects Aham's Disbursement Register export, and lists the headings found.
+
+- **Which rows count**: the register has several rows per loan, one per transaction (DISBURSEMENT TXN, EFT
+  DISBURSEMENT, Insurance Disbursement, CGST, SGST, FEES AND CHARGES - ADJUST, …). Only a row whose `Txn DESC` is in
+  **Transactions counted as disbursements** (IRR settings, `counted_txns`; default DISBURSEMENT TXN and EFT
+  DISBURSEMENT; case and runs of spaces do not matter) is a disbursement. Any other row (reversals aside) is
+  **skipped**: not saved, not an error, and nothing else in it is checked. The summary counts them (`skipped`) and a
+  note names them, most frequent first: "50 rows are not counted as disbursements: Insurance Disbursement 14, CGST 12,
+  …. Change this under IRR settings if Aham counts any of them." An empty `Txn DESC` is a row error. A change to the
+  list applies from the next upload; rows already saved stay as they are.
+- **Reversals**: a `Txn DESC` containing "revers" or "cancel" (any case) is a reversal. It is not saved or counted
+  itself. It excludes **one** disbursement with the **same LOAN CODE and the same amount** (the reversal's amount may
+  be written positive or negative): one in the same file first (the latest, wherever the reversal stands in the file),
+  else one already saved for the company (one not excluded yet, the latest first). The excluded disbursement stays in
+  the table with `excluded` set and the reversal's `Txn DESC` as its status, so reconciliation shows it as excluded. A
+  reversal that finds no such disbursement is a row error ("no disbursement of loan … with the amount … was found").
+  Once reversed, a disbursement stays excluded when it is uploaded again, and uploading the reversal again changes
+  nothing. The summary's `excluded` counts the disbursements this file excluded, and a note says how many were in the
+  file and how many were uploaded before. The sample had no reversal rows: see assumption 24.
+- **Products**: before the first upload, add the register's scheme names (Self Construction, Co Lending - HL
+  BT+Topup, Purchase of HouseExisting, Top Up, …) to the product mapping as HL or NHL. A disbursement whose scheme is
+  not mapped is a row error that says so.
+- **Same row again**: the key is loan code + Sr. no., or loan code + date + amount when the Sr. no. is empty, or, for
+  a row with **no loan code**, branch + date + amount + customer name. A row already uploaded is replaced (latest upload
+  wins), so a file uploaded twice is never counted twice. A row without a loan code counts twice if its loan code is
+  added in a later upload.
+- **Summary**: rows (in the file), skipped (other transactions), new, replaced, excluded (by a reversal), exceptions,
+  errors (rows not saved), saved without a loan code. Notes say how the file was read ("Every rate in 'Interest Rate'
+  is below 1 …", the skipped transactions, the reversals, "3 rows have no loan account …").
+- **Row errors** are exact: `{"row": 7, "column": "Disbursement / Reversal Date", "value": "31/02/2026", "message":
+  "Not a real date. Use DD-MM-YYYY, for example 05-11-2026"}` (the column as written in the file). A row with any error
+  is not saved; all its problems are listed at once. The web shows them as a table with **Download errors**.
 - **File problems** (not CSV / Excel, empty, missing columns, no data rows) are a 422 that names the missing columns
   and lists the columns found.
+- **Loan-level tables and exports** (loans behind a figure, exceptions) head the columns that come from the register
+  with its headings: LOAN CODE, Disbursement Sr. no., Disbursement / Reversal Date, Branch Name, Scheme GROUP Name,
+  Disbursement / Reversal Amount (₹), Loan Period (months), Interest Rate (%). Computed columns (Branch code, Region,
+  Product class, Weight, Transaction IRR, Problem, Corrected on) keep their names. The Master Workbook export is
+  aggregated and unchanged.
 
 ## Reports and API (prefix `/api/v1/irr`)
 Every table endpoint takes `format=csv` or `format=xlsx` to download.
@@ -120,7 +151,7 @@ Every table endpoint takes `format=csv` or `format=xlsx` to download.
 | `GET /detail` | The disbursements behind a figure (paged), for one `product` (default HL), for a `period` or a `date_from` + `date_to` range: account, date, branch, region, product, class, amount, tenure, ROI, weight (amount × tenure, BRD section 9: shown for audit, not the IRR's denominator), Transaction IRR, with the sums that give the IRR (rows, amount, Σ tenure, average tenure, denominator, Σ Transaction IRR) |
 | `GET /reconciliation` | For a period and one `product` (default HL): rows uploaded, included, excluded, exceptions, amount and average tenure by branch, by region and for the company, each worked out separately, with checks that they agree; and the **year to date month by month** (rows, amount, average tenure, denominator Σ amount × average tenure and numerator Σ Transaction IRR per month) with the BRD's YTD check: the year's rows, amounts, tenures and Transaction IRR equal the sum of its months, for the financial year of the period's end, in the same scope and product |
 | `GET /exceptions`, `PATCH /exceptions/{id}` | Disbursements left out for missing / zero / negative tenure or ROI; correcting them (audited) brings them in |
-| `GET /settings`, `PUT /settings` | Product mapping, expected ranges, financial-year start month, decimals, tenure unit of a plain "Tenure" column, branch names in the register |
+| `GET /settings`, `PUT /settings` | Product mapping, expected ranges, financial-year start month, decimals, tenure unit of a tenure heading that does not say it (not the register's Loan Period, always months), branch names in the register, transactions counted as disbursements (`counted_txns`) |
 | `POST /disbursements`, `GET /disbursements/template`, `GET /uploads` | Upload (with `dry_run`), template, history |
 
 On the report page, **Show** picks TD, MTD and YTD together (the BRD's layout 3.3, the default), one of them, or a **Date range** (two dates in place of As of). Clicking a row opens the loans of the period or range shown.
@@ -141,20 +172,22 @@ region, everyone else the company. Callers, Sales Officers, the Master owner and
 Items 8 (financial year) and locking were answered on 16 Nov 2026; the rest are what the app does until Aham says
 otherwise. Items marked **(setting)** can be changed under IRR settings without a code change.
 
-1. **Rate** = the ROI (rate of interest) column of the register, as uploaded: a percentage (16, "16%"), or a fraction
-   (0.16) when every plain-number rate of the file is below 1, as in Aham's register. Aham's process note (12 Nov) calls
-   amount × tenure × rate the "Transaction IRR", so a column with that name is never read as the rate.
+1. **Rate** = the register's "Interest Rate" column, as uploaded: a percentage (16, "16%"), or a fraction (0.16) when
+   every plain-number rate of the file is below 1. Not "CURRENT Interest Rate" or "Sanction Interest Rate". Aham's
+   process note (12 Nov) calls amount × tenure × rate the "Transaction IRR", so a column with that name is never read as
+   the rate.
 2. **Tranches**: each disbursement row is its own record, with its own amount and the tenure on the row, and counts
    in "No." and in the average tenure once per row (Aham, 12 Nov 2026): a loan paid in two tranches counts twice.
 3. **Product → HL / NHL** through the product mapping **(setting)**. Seeded: Home Loan → HL; LAP and Loan Against
    Property → NHL. A row with a product that is not mapped is a row error that says to add it in IRR settings.
-4. **Tenure** is kept in months. A heading "Tenure in months" or "Tenure in years" says the unit; a plain "Tenure" is in
-   years (Aham's register gives 10, 15, 20) **(setting)**. The IRR is the same in either unit; only the average tenure
-   shown changes.
+4. **Tenure** = the register's "Loan Period", in months (96 to 241 in Aham's sample), kept in months. The tenure-unit
+   setting (default years, from Aham's older sheet) never applies to it.
 5. **Branch and region** are the ones at disbursement: the branch on the row, and its region from our branch master
    at upload time, stored on the record (moving a branch later does not move old disbursements between regions).
-6. **Status** Cancelled / Reversed (any case; anything starting with "cancel" or "revers") → stored but excluded and
-   counted as "excluded". Re-uploading a row replaces the earlier copy.
+6. **Which rows count** **(setting: transactions counted as disbursements)**: only rows whose Txn DESC is
+   DISBURSEMENT TXN or EFT DISBURSEMENT are disbursements. In Aham's sample of 85 rows (29 loans) 35 were; the others
+   (Insurance Disbursement, CGST, SGST, FEES AND CHARGES - ADJUST) are skipped and counted at upload. To confirm:
+   Insurance Disbursement is not part of the amount disbursed for the IRR, and no other Txn DESC is a disbursement.
 7. **Missing, zero or negative tenure or ROI** → stored as an exception, left out, listed under IRR exceptions, where
    MIS / admin can correct tenure and ROI (audited); it is then included. The report shows how many are open.
 8. **Financial year** starts on 1 April, confirmed by Aham on 16 Nov 2026 **(setting: start month)**. **Decimals
@@ -167,8 +200,8 @@ otherwise. Items marked **(setting)** can be changed under IRR settings without 
 
 Further choices made while building (also to confirm):
 
-13. The Tenure and ROI **columns** must be in the file (a file without them is refused); an empty cell in them makes
-    that row an exception.
+13. Every register column but BORNAME must be in the file (a file without one is refused); an empty Loan Period or
+    Interest Rate makes that row an exception.
 14. A tenure or ROI that is not a number (for example "20 years"), an ROI between 0 and 1 in a file whose other rates
     are percentages (0.095 next to 9.5), an ROI of 100 or more, a disbursement date after today, and the same row twice
     in one file are **row errors** (the row is not saved), not exceptions.
@@ -180,16 +213,21 @@ Further choices made while building (also to confirm):
 18. The reports list every active branch (or region) in the user's scope, with "–" where there are no disbursements.
 19. A user's scope follows the branch on the record; the region rows and the region filter use the region stored on
     the record.
-20. The duplicate key depends on whether a reference is given: if a register first uploaded **without** the reference
-    column is later uploaded **with** it, the same disbursements get new keys and would be counted twice. Keep the
-    same columns across uploads.
+20. The duplicate key depends on whether the row has a Disbursement Sr. no.: a row first uploaded with an **empty**
+    Sr. no. and later **with** one gets a new key and would be counted twice.
 21. In reconciliation, rows, amounts, tenures and Transaction IRR always add up from branches to regions to the
     company and from months to the year; the denominator and the IRR are worked out for each group and never added.
 22. **Branch spellings** of the register that differ from the branch master are listed under IRR settings ("Branch
     names in the register") **(setting)**. Seeded with Aham's: Anakapalle, Rajamundry, Vizag, Tiruvannamalai, Bangalore,
     Chikkaballapur, Hoskote, Mysore, Tumkur. Kundrathur is in neither, so its rows are refused until it is added.
-23. A **row without a loan account** is kept (Aham's register has 42) and known by branch, date, amount and customer
+23. A **row without a loan code** is kept (Aham's older sheet had 42) and known by branch, date, amount and customer
     name; the upload says how many.
+24. **Reversals** (Aham's sample has none, so this rule is ours until Aham confirms it): a Txn DESC containing "revers"
+    or "cancel" is a reversal. It is not counted itself and excludes one disbursement with the same LOAN CODE and the
+    same amount (positive or negative on the reversal row), in the same file first, else one uploaded before. A
+    reversal that finds none is a row error. Once reversed, a disbursement stays excluded when uploaded again. To
+    confirm: how the register writes a reversal (its Txn DESC, the sign of the amount, its date), and whether a reversal
+    is always of one whole disbursement row (a partial reversal would find no row of the same amount).
 
 ## Upload size
 A register file can be up to 10 MB (CSV or Excel); `limit_body_size` in `backend/app/main.py` allows it for

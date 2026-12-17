@@ -21,7 +21,7 @@ from app.core.config import Settings
 from app.core.db import SessionLocal
 from app.models import Recording, SankalpEntry, SpeechCheck
 from app.services.recordings import audio, pipeline
-from app.services.recordings.forms import CURRENT_FORM_VERSION, LANGUAGES
+from app.services.recordings.forms import CURRENT_FORM_VERSION, LANGUAGES, form_fields
 from app.services.recordings.pipeline import Providers, config_problem
 from app.services.recordings.speech import ProviderError, map_google_error
 from app.services.recordings.validate import numbers_in, validate_suggestions
@@ -158,16 +158,64 @@ def test_validation_keeps_only_supported_allowed_fields():
     assert out["description"]["excerpt"] == "wants a home loan for a plot"
 
 
+# A conversation in which the agent reads the number back wrong, the customer corrects it, and the agent still notes
+# the wrong one (made-up numbers). The model's best value is kept for checking, the other is offered as a choice.
+READ_BACK = ("your number sir 98765 43210 okay 98765 43201 correct no sir last digits 210 98765 43210 "
+             "okay sir 98765 43201 noted")
+
+
+def test_a_corrected_number_is_kept_for_checking_with_the_other_as_a_choice():
+    answer = {"fields": [{"field_id": "phone", "value": "98765 43210", "excerpt": "no sir last digits 210 98765 43210",
+                          "confidence": "medium", "alternatives": ["98765 43201", "not a number"],
+                          "note": "The customer corrected your read-back 98765 43201 to 98765 43210;\nconfirm it."}]}
+    out = {x["field_id"]: x for x in validate_suggestions(answer, READ_BACK, CURRENT_FORM_VERSION)}
+    p = out["phone"]
+    assert (p["status"], p["value"], p["needs_check"], p["confidence"]) == ("suggested", "9876543210", True, "medium")
+    assert p["alternatives"] == ["9876543201"]
+    assert p["note"] == "The customer corrected your read-back 98765 43201 to 98765 43210; confirm it."
+
+
+def test_two_numbers_said_keeps_the_models_choice_and_offers_the_other():
+    answer = {"fields": [{"field_id": "phone", "value": "9876543210", "excerpt": "98765 43210", "confidence": "high",
+                          "alternatives": [], "note": None}]}
+    p = validate_suggestions(answer, "call 98765 43210 or 91234 56789", CURRENT_FORM_VERSION)[1]
+    assert (p["status"], p["value"], p["needs_check"], p["alternatives"]) == ("suggested", "9876543210", True, ["9123456789"])
+
+
+def test_no_choice_from_the_model_still_offers_the_numbers_heard():
+    answer = {"fields": [{"field_id": "phone", "value": None, "excerpt": None, "confidence": "low", "alternatives": [],
+                          "note": None}]}
+    p = validate_suggestions(answer, "call 98765 43210 or 91234 56789", CURRENT_FORM_VERSION)[1]
+    assert (p["status"], p["reason"], p["value"]) == ("blank", "missing", None)
+    assert p["alternatives"] == ["9123456789", "9876543210"] and "pick the right one" in p["note"]
+
+
+def test_a_number_said_in_words_or_put_together_from_a_correction_is_checked():
+    # only the read-back's wrong number is written in digits; the corrected one was said in words
+    transcript = "number nine eight seven six five four three two one zero okay 98765 43219 no no last one is zero"
+    answer = {"fields": [{"field_id": "phone", "value": "9876543210", "excerpt": "no no last one is zero",
+                          "confidence": "medium", "alternatives": ["9876543219"], "note": None}]}
+    p = validate_suggestions(answer, transcript, CURRENT_FORM_VERSION)[1]
+    assert (p["status"], p["value"], p["needs_check"], p["alternatives"]) == ("suggested", "9876543210", True, ["9876543219"])
+    # a number neither written in the transcript nor backed by a real excerpt is still refused
+    answer["fields"][0]["excerpt"] = "my number is 9876543210"
+    p = validate_suggestions(answer, transcript, CURRENT_FORM_VERSION)[1]
+    assert (p["status"], p["reason"], p["alternatives"]) == ("blank", "unsupported", ["9876543219"])
+
+
+def test_first_answer_counts_and_name_alternatives_are_clean():
+    answer = {"fields": [
+        {"field_id": "person_name", "value": "Kavitha Raman", "excerpt": "Kavitha Raman", "confidence": "medium",
+         "alternatives": ["Kavita Raman", "kavitha  raman", "R2D2"], "note": "Spelling corrected by the customer."},
+        {"field_id": "person_name", "value": "Someone Else", "excerpt": "Kavitha", "confidence": "high"}]}
+    n = validate_suggestions(answer, "Kavitha. Kavita Raman? No, Kavitha Raman", CURRENT_FORM_VERSION)[0]
+    assert (n["value"], n["needs_check"], n["alternatives"]) == ("Kavitha Raman", True, ["Kavita Raman"])
+
+
 @pytest.mark.parametrize("answer, transcript, field, reason", [
     # the excerpt is not in what was said: no proof, so blank
     ({"fields": [{"field_id": "person_name", "value": "Ravi", "excerpt": "my name is Ravi Shankar"}]},
      TRANSCRIPT, "person_name", "unsupported"),
-    # two different values for one field
-    ({"fields": [{"field_id": "person_name", "value": "Ravi", "excerpt": "my name is Ravi Kumar"},
-                 {"field_id": "person_name", "value": "Kumar", "excerpt": "Ravi Kumar"}]}, TRANSCRIPT, "person_name", "conflicting"),
-    # two different numbers were said: ambiguous, even if the model picked one
-    ({"fields": [{"field_id": "phone", "value": "9876543210", "excerpt": "98765 43210"}]},
-     "call 98765 43210 or 91234 56789", "phone", "ambiguous"),
     # not a valid Indian mobile number
     ({"fields": [{"field_id": "phone", "value": "12345", "excerpt": "12345"}]}, "number 12345", "phone", "invalid"),
     # a name with digits
@@ -539,10 +587,65 @@ def test_an_answer_with_no_readable_excerpt_is_asked_for_once_more(no_ffmpeg_nee
     ex = FlakyExtractor()
     got = pipeline.process_audio(b"audio", ".m4a", "ml-IN", CURRENT_FORM_VERSION, Providers(FakeTranscriber(), ex))
     assert ex.calls == 2 and {x["field_id"]: x["status"] for x in got.suggestions}["person_name"] == "suggested"
-    # a good first answer is used as it is; a second garbled answer leaves the fields blank (never a third call)
+    # a good first answer is used as it is; after a second garbled answer the name stays blank (never a third call),
+    # but the number is kept: it is written in digits in the transcript, which is proof enough
     ok = FakeExtractor()
     pipeline.process_audio(b"audio", ".m4a", "en-IN", CURRENT_FORM_VERSION, Providers(FakeTranscriber(), ok))
     assert ok.calls == 1
     bad = FakeExtractor(answer=garbled)
     got = pipeline.process_audio(b"audio", ".m4a", "ml-IN", CURRENT_FORM_VERSION, Providers(FakeTranscriber(), bad))
-    assert bad.calls == 2 and all(x["status"] == "blank" for x in got.suggestions)
+    status = {x["field_id"]: (x["status"], x["value"]) for x in got.suggestions}
+    assert bad.calls == 2 and status["person_name"] == ("blank", None) and status["phone"] == ("suggested", "9876543210")
+
+
+def test_a_brief_gemini_overload_is_tried_once_more_in_the_same_call(monkeypatch):
+    from app.services.recordings import extract
+
+    class Busy(Exception):
+        code = 429
+
+    class Denied(Exception):
+        code = 403
+
+    class Models:
+        def __init__(self, errors):
+            self.errors, self.calls = list(errors), 0
+
+        def generate_content(self, **kw):
+            self.calls += 1
+            if self.errors:
+                raise self.errors.pop(0)
+            return type("R", (), {"text": '{"fields": []}'})()
+
+    monkeypatch.setattr(extract, "RETRY_PAUSE_S", 0)
+    fields = form_fields(CURRENT_FORM_VERSION)
+    for errors, calls, outcome in [([Busy()], 2, "ok"), ([Busy(), Busy()], 2, "gemini_unavailable"),
+                                   ([Denied()], 1, "gemini_config")]:
+        ex = extract.GeminiExtractor("p", "asia-south1", "m")
+        ex._client = type("C", (), {"models": Models(errors)})()
+        try:
+            got = ex.extract("hello", fields, "en-IN")
+            assert outcome == "ok" and got == {"fields": []}
+        except ProviderError as e:
+            assert e.code == outcome
+        assert ex._client.models.calls == calls
+
+
+def test_values_lose_invisible_characters_and_the_summary_loses_filler_and_numbers():
+    zw = "\u200b\u200b"
+    summary = (f"The customer wants a home loan of {zw}₹20 lakh to build on his own plot. He has no existing loans. "
+               "He confirmed his number as 98765 43210 after correcting the agent. No other details about income or "
+               "documents were discussed. Details about the co-applicant were not discussed. He did not bring the "
+               "patta, so the agent will collect it on Friday.")
+    answer = {"fields": [
+        {"field_id": "person_name", "value": f"Ravi{zw} Kumar", "excerpt": "my name is Ravi Kumar", "confidence": "high"},
+        {"field_id": "purpose", "value": f"Home loan for a plot, {zw}\u203920 lakh", "excerpt": "wants a home loan for a plot"},
+        {"field_id": "description", "value": summary, "excerpt": "wants a home loan for a plot"}]}
+    out = {x["field_id"]: x["value"] for x in validate_suggestions(answer, TRANSCRIPT, CURRENT_FORM_VERSION)}
+    assert out["person_name"] == "Ravi Kumar" and out["purpose"] == "Home loan for a plot, Rs. 20 lakh"
+    assert out["description"] == ("The customer wants a home loan of Rs. 20 lakh to build on his own plot. He has no "
+                                  "existing loans. He did not bring the patta, so the agent will collect it on Friday.")
+    # a summary that is only filler is left blank
+    answer["fields"][2]["value"] = "No details about income, property or documents were discussed."
+    d = validate_suggestions(answer, TRANSCRIPT, CURRENT_FORM_VERSION)[3]
+    assert (d["status"], d["reason"]) == ("blank", "missing")

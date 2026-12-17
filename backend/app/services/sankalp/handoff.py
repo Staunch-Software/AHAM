@@ -3,12 +3,14 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
+from sqlalchemy import text as sql
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
     Branch,
     BranchAnswer,
+    CallAllocation,
     CallAttempt,
     CpSubtype,
     FollowupTracker,
@@ -16,6 +18,7 @@ from app.models import (
     LeadCard,
     LoginRegisterRow,
     SankalpEntry,
+    SelectionRun,
     User,
 )
 from app.services.phone import clean_phone, is_valid_phone, split_contacts
@@ -101,6 +104,112 @@ async def review_green_channel(s: AsyncSession, answer: BranchAnswer, user: User
     return e
 
 
+# ================================================================ the SO's own edit, before a caller has it
+NOT_EDITABLE = {
+    "closed": "This entry is closed (logged in or rejected), so it can no longer be edited.",
+    "called": "A caller has already called this customer, so the entry can no longer be edited. Ask your Branch "
+              "Manager to correct it.",
+    "assigned": "A caller has been assigned to this entry, so it can no longer be edited. Ask your Branch Manager to "
+                "correct it.",
+    "decided": "The daily run has already decided this entry, so it can no longer be edited. Ask your Branch Manager "
+               "to correct it.",
+}
+
+
+async def not_editable_reason(s: AsyncSession, e: SankalpEntry, user: User) -> str | None:
+    """Why the SO can no longer edit their entry (a key of NOT_EDITABLE), or None while they can: until a caller is
+    assigned. That is at the daily run when the branch has a caller of the day, else when the master owner assigns
+    one ("Work with no caller"). An entry the run decided not to call, and one that is never called (Existing
+    Customer / Applicant, or dated before the first call date), locks at the first daily run that would have taken it."""
+    if e.so_user_id != user.id:
+        return "assigned"  # not reached: the route checks the owner first
+    if e.lead_outcome is not None:
+        return "closed"
+    if e.first_caller_id or (await s.execute(select(CallAttempt.id).where(CallAttempt.entry_id == e.id).limit(1))).first():
+        return "called"
+    if (await s.execute(select(CallAllocation.id).where(CallAllocation.entry_id == e.id,
+                                                        CallAllocation.caller_id.is_not(None)).limit(1))).first():
+        return "assigned"
+    if e.selection_status == R.ALLOCATE:
+        return None
+    if e.selection_status is not None:
+        return "decided"
+    cfg = await load_settings(s, e.company_id)
+    taken = SelectionRun.run_date >= e.entry_date if cfg.same_day_calling else SelectionRun.run_date > e.entry_date
+    run_since = (await s.execute(select(SelectionRun.id).where(
+        SelectionRun.company_id == e.company_id, taken, SelectionRun.started_at > e.received_at_server).limit(1))).first()
+    return "decided" if run_since else None
+
+
+EDITABLE_FIELDS = ("person_name", "phone", "category", "cp_subtype", "purpose", "description")
+
+
+async def edit_entry(s: AsyncSession, e: SankalpEntry, user: User, *, person_name: str, phone_raw: str, category: str,
+                     cp_subtype_id: uuid.UUID | None, purpose: str | None, description: str) -> dict:
+    """The SO corrects their own entry before a caller has it: name, number, category (with the CP sub-type), purpose
+    and the meeting notes. The Entry ID, times, dates, GPS and photos never change. A new number or call group after
+    the daily run took the entry sends it back to the next run, so its checks (repeat, same number, 30 days) decide
+    again. Returns the changes, {field: [old, new]}."""
+    # the same lock as the daily run, and the entry and its allocations locked: no race with the run or an assignment
+    await s.execute(sql("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"), {"k": f"selection:{e.company_id}"})
+    await s.refresh(e, with_for_update=True)
+    (await s.execute(select(CallAllocation.id).where(CallAllocation.entry_id == e.id).with_for_update())).all()
+    if reason := await not_editable_reason(s, e, user):
+        raise HTTPException(409, {"code": "not_editable", "reason": reason, "message": NOT_EDITABLE[reason]})
+    errors: list[dict] = []
+    name, notes = person_name.strip(), description.strip()
+    purpose = (purpose or "").strip() or None
+    if not name:
+        errors.append({"field": "person_name", "message": "Name of the person met is required"})
+    if not notes:
+        errors.append({"field": "description", "message": "A short description of the meeting is required"})
+    phone = clean_phone(phone_raw)
+    if not is_valid_phone(phone):
+        errors.append({"field": "phone", "message": "Enter a valid 10-digit mobile number starting with 6, 7, 8 or 9"})
+    if category not in R.CATEGORIES:
+        errors.append({"field": "category", "message": "Choose the category"})
+    sub = None
+    if category == "contact_point":
+        sub = await s.get(CpSubtype, cp_subtype_id) if cp_subtype_id else None
+        if not sub or sub.company_id != e.company_id:
+            errors.append({"field": "cp_subtype_id", "message": "Choose the CP sub-type"})
+    elif cp_subtype_id:
+        errors.append({"field": "cp_subtype_id", "message": "CP sub-type is only asked for a Contact Point"})
+    if errors:
+        raise HTTPException(422, {"code": "validation_failed", "errors": errors})
+    if phone != e.phone:
+        from app.api.v1.entries import converted_lead  # noqa: PLC0415 - shared with the create route
+        if lead := await converted_lead(s, e.company_id, phone, exclude_id=e.id):
+            raise HTTPException(409, lead)
+
+    new = {"person_name": name, "phone": phone, "category": category, "cp_subtype": sub.label if sub else None,
+           "purpose": purpose, "description": notes}
+    old = {"person_name": e.person_name, "phone": e.phone, "category": e.category, "cp_subtype": e.cp_subtype_label,
+           "purpose": e.purpose, "description": e.description}
+    if category == e.category and (sub.id if sub else None) == e.cp_subtype_id:
+        new["cp_subtype"] = old["cp_subtype"]  # unchanged, even if the option was renamed since
+    changes = {f: [old[f], new[f]] for f in EDITABLE_FIELDS if old[f] != new[f]}
+    if not changes:
+        return {}
+    old_phone, old_group = e.phone, e.call_group
+    e.person_name, e.purpose, e.description = name, purpose, notes
+    if phone != e.phone:
+        e.phone, e.phone_raw = phone, phone_raw.strip()[:50]
+    if "category" in changes or "cp_subtype" in changes:
+        e.category, e.call_group = category, R.CALL_GROUP[category]
+        e.cp_subtype_id, e.cp_subtype_label = (sub.id, sub.label) if sub else (None, None)
+    rerun = e.selection_status == R.ALLOCATE and (phone != old_phone or e.call_group != old_group)
+    if rerun:
+        e.selection_status, e.selection_run_on = None, None
+        await s.execute(delete(CallAllocation).where(CallAllocation.entry_id == e.id, CallAllocation.caller_id.is_(None)))
+    event(s, e, "edited", user.id, changes=changes, **({"selection": "back to the next daily run"} if rerun else {}))
+    await s.flush()
+    await recompute(s, e)
+    if phone != old_phone:
+        await recompute_phone_group(s, e.company_id, old_phone)
+    return changes
+
+
 # ================================================================ 13 corrections
 async def correct_number(s: AsyncSession, e: SankalpEntry, user: User, new_phone_raw: str) -> SankalpEntry:
     """13.2: the right number, given through the BM or RTM while the "Correct customer number" action is open
@@ -153,6 +262,8 @@ async def correct_so(s: AsyncSession, e: SankalpEntry, user: User, so_user_id: u
             raise HTTPException(403, {"code": "outside_scope", "message": "That SO is not in your branches"})
     old_so, old_branch = e.so_user_id, e.branch_id
     e.so_user_id, e.branch_id, e.spoke = so.id, so.branch_id, so.spoke
+    if old_branch != so.branch_id and e.latitude is not None:
+        e.distance_status, e.distance_attempts = "pending", 0  # km from the new branch office (workers/distance.py)
     event(s, e, "correction.so", user.id, old_so=old_so, new_so=so.id, old_branch=old_branch, new_branch=so.branch_id)
     await s.flush()
     await recompute(s, e)

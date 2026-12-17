@@ -20,7 +20,7 @@ from app.services.recordings import audio
 from app.services.recordings.extract import Extractor, GeminiExtractor
 from app.services.recordings.forms import LANGUAGES, form_fields
 from app.services.recordings.speech import GoogleTranscriber, ProviderError, Transcriber
-from app.services.recordings.validate import nothing_backed, validate_suggestions
+from app.services.recordings.validate import merge_answers, some_unbacked, validate_suggestions
 
 
 @dataclass
@@ -104,6 +104,7 @@ def process_audio(data: bytes, suffix: str, language: str, form_version: str, pr
         raise ProviderError("action", "no_speech")
     fields = form_fields(form_version)
     suggestions = validate_suggestions(providers.extractor.extract(transcript, fields, language), transcript, form_version)
-    if nothing_backed(suggestions):  # one more answer, checked the same way (never more than two Gemini calls)
-        suggestions = validate_suggestions(providers.extractor.extract(transcript, fields, language), transcript, form_version)
+    if some_unbacked(suggestions):  # one more answer, checked the same way (never more than two Gemini calls)
+        again = validate_suggestions(providers.extractor.extract(transcript, fields, language), transcript, form_version)
+        suggestions = merge_answers(suggestions, again)
     return Result(transcript, suggestions)

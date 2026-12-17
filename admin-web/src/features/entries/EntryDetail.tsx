@@ -6,6 +6,7 @@ import { Button, Card, ErrorBox, ExportBar, KV, Loading, RagBadge, StatusText, T
 import { api, errorMessage } from '../../services/api'
 import { tableCells } from '../../services/exporting'
 import { useAuth } from '../../services/auth'
+import { kmText } from '../../services/distance'
 import { accuracyLabel, fmtDevice, fmtServer, mapUrl, validCoords } from '../../services/format'
 import type { EntryDetail as Detail } from '../../types'
 import { AttachmentViewer } from '../../components/AttachmentViewer'
@@ -113,6 +114,7 @@ export default function EntryDetail() {
             ['GPS at Submit', validCoords(loc.latitude, loc.longitude) ? <a className="font-medium text-brand-700 underline" href={mapUrl(loc.latitude!, loc.longitude!)} target="_blank" rel="noreferrer noopener">{loc.latitude!.toFixed(5)}, {loc.longitude!.toFixed(5)}</a> : `No fix (${loc.status.replace('_', ' ')})`],
             ['Accuracy', validCoords(loc.latitude, loc.longitude) ? accuracyLabel(loc.accuracy_m) : '—'],
             ['Place', loc.place_name ?? (loc.place_status === 'pending' ? 'Looking up…' : '—')],
+            ['Km from the branch office', kmText(e, e.branch_name)],
           ]} />
         </Section>
       </div>

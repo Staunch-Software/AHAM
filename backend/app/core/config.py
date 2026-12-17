@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     geocoder: str = "nominatim"
     geocoder_user_agent: str = "FieldSync/0.1 (set GEOCODER_USER_AGENT with a contact email)"
     google_maps_api_key: str = ""
+    # Km from the SO's branch office to the meeting point (workers/distance.py). google = driving distance from the
+    # Routes API (computeRoutes, billed as Compute Routes Essentials; needs GOOGLE_MAPS_API_KEY with the Routes API
+    # enabled), with the straight line when Google finds no route; straight = the straight line only (free); none = off.
+    distance_provider: str = "straight"
     # Voice recordings: Google Speech-to-Text V2 (chirp_3) and Gemini on Vertex AI, with one service account
     # (GOOGLE_APPLICATION_CREDENTIALS, read by the Google libraries themselves). Live processing stays off until the
     # project and both locations are set, both locations are in PROCESSING_ALLOWED_LOCATIONS (the lender-approved
@@ -81,6 +85,10 @@ class Settings(BaseSettings):
             raise ValueError("OCR_ENGINE=google_documentai requires GOOGLE_CLOUD_PROJECT_ID and GOOGLE_DOCUMENTAI_PROCESSOR_ID")
         if self.summarize_documents and not self.google_cloud_project_id:
             raise ValueError("SUMMARIZE_DOCUMENTS=true requires GOOGLE_CLOUD_PROJECT_ID (Vertex AI runs in the same GCP project)")
+        if self.distance_provider not in ("google", "straight", "none"):
+            raise ValueError("DISTANCE_PROVIDER must be google, straight or none")
+        if self.distance_provider == "google" and not self.google_maps_api_key:
+            raise ValueError("DISTANCE_PROVIDER=google requires GOOGLE_MAPS_API_KEY (with the Routes API enabled)")
         if self.geocoder == "google" and not self.google_maps_api_key:
             raise ValueError("GEOCODER=google requires GOOGLE_MAPS_API_KEY")
         if self.geocoder == "nominatim" and self.app_env != "development" and (

@@ -4,6 +4,7 @@ import { ReactNode, useMemo } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Card, EmptyState, ErrorBox, Input, PageTitle, Pager, RAG_LABEL, RagBadge, Select, Skeleton, StatusText, Table, Td } from '../../components/ui'
 import { api, errorMessage } from '../../services/api'
+import { kmCell, kmMethodCell } from '../../services/distance'
 import { allPages, type Cells } from '../../services/exporting'
 import { useAuth } from '../../services/auth'
 import { fmtParts } from '../../services/format'
@@ -130,6 +131,7 @@ const ENTRY_EXPORT: [string, (r: EntryRow) => Cells[number]][] = [
   ['RAG', (r) => RAG_LABEL[r.rag] ?? r.rag], ['Next action (SO / branch)', (r) => r.so_action], ['Next action date', (r) => r.so_action_date],
   ['Call-centre action', (r) => r.cc_action], ['Call-centre action date', (r) => r.cc_action_date], ['TCS ID (login)', (r) => r.tcs_id],
   ['Customer validated', (r) => (r.customer_validated ? 'Yes' : 'No')], ['Sankalp success', (r) => (r.sankalp_success ? 'Yes' : 'No')],
+  ['Km from branch', kmCell], ['Km measured', kmMethodCell],
 ]
 
 export function EntryTable({ rows, link, exportName, exportAll }: {

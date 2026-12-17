@@ -51,6 +51,28 @@ test('several PDFs are attached together, one document each, under the chosen ty
   }
 })
 
+test('Others in any group asks for the document name and stores it as the type; PAN card is gone', async () => {
+  handlers.post = (url) => ({ data: { id: 'd', url } })
+  const onClose = renderModal()
+
+  const types = () => Array.from((screen.getByLabelText('Document Type') as HTMLSelectElement).options).map((o) => o.value)
+  expect(types()).toEqual(['Aadhaar Card', 'Voter ID', 'Driving License', 'Passport', 'Others'])
+  fireEvent.change(screen.getByLabelText('Document Category'), { target: { value: 'other' } })
+  expect(types()).toEqual(['Others'])
+  pick([new File(['%PDF-1.4 r'], 'ration.pdf', { type: 'application/pdf' })])
+
+  fireEvent.click(screen.getByRole('button', { name: /Attach/ }))
+  expect(await screen.findByText('Type the name of the document, for example Ration card')).toBeInTheDocument()
+  expect(calls.filter((c) => c.method === 'post')).toHaveLength(0)
+
+  fireEvent.change(screen.getByLabelText('Document name'), { target: { value: '  Ration   card ' } })
+  fireEvent.click(screen.getByRole('button', { name: /Attach/ }))
+  await waitFor(() => expect(onClose).toHaveBeenCalled())
+  const [upload] = calls.filter((c) => c.method === 'post' && c.url === '/entries/e1/documents')
+  expect((upload!.body as FormData).get('category')).toBe('other')
+  expect((upload!.body as FormData).get('sub_type')).toBe('Ration card')
+})
+
 test('a file the server refuses stays in the list with the reason; the others are attached', async () => {
   handlers.post = (_url, fd: FormData) => {
     if ((fd.get('file') as File).name === 'big.pdf') {

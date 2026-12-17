@@ -264,7 +264,8 @@ async def map_entries(period: str = "today", date_from: date | None = None, date
                      "accuracy_m": float(e.accuracy_m) if e.accuracy_m is not None else None, "so_name": so,
                      "branch": b, "category": R.CATEGORIES.get(e.category), "person_name": e.person_name,
                      "rag": e.rag_override or e.rag, "submitted_at_device": e.submitted_at_device,
-                     "place_name": e.place_name} for e, so, b in with_loc],
+                     "place_name": e.place_name, "branch_km": float(e.branch_km) if e.branch_km is not None else None,
+                     "branch_km_method": e.branch_km_method} for e, so, b in with_loc],
     }
 
 

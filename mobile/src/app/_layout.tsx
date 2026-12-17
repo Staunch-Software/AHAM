@@ -18,6 +18,7 @@ function Root() {
       <StatusBar style="light" />
       <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: C.page } }}>
         <Stack.Screen name="entry/[id]" options={{ headerShown: true, title: 'Entry', headerTintColor: C.navy700, headerStyle: { backgroundColor: C.white } }} />
+        <Stack.Screen name="entry/edit/[id]" options={{ headerShown: true, title: 'Edit entry', headerTintColor: C.navy700, headerStyle: { backgroundColor: C.white } }} />
       </Stack>
     </>
   )

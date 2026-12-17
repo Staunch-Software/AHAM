@@ -6,12 +6,16 @@ import { api, errorMessage } from '../../services/api'
 import { type DocumentFilter, formatBytes, processDocumentImage, type ProcessedImage } from '../../utils/imageProcessing'
 import { jpegsToPdf } from '../../utils/pdf'
 
+/** Same list as the mobile app (mobile/src/lib/docTypes.ts). Every group ends with Others: the user then types the
+ *  document's name, which is stored as its type. */
+const OTHERS = 'Others'
+const MAX_DOC_NAME = 100
 const CATEGORIES = [
-  { value: 'kyc', label: 'KYC Document', subTypes: ['Aadhaar Card', 'PAN Card', 'Voter ID', 'Driving License', 'Passport'] },
-  { value: 'income', label: 'Income Proof', subTypes: ['Salary Slip (Last 3 Mo)', 'Bank Statement (6 Mo)', 'ITR / Form 16', 'Cash Flow / P&L'] },
-  { value: 'property', label: 'Property Document', subTypes: ['Sale Deed / Agreement', 'Patta / Khata Certificate', 'Encumbrance Certificate (EC)', 'Approved Building Plan', 'Tax Receipt'] },
-  { value: 'application', label: 'Application Form', subTypes: ['Signed Application Form', 'Customer Photograph', 'Loan Agreement', 'Cheque / NACH Mandate'] },
-  { value: 'other', label: 'Certificate / Other', subTypes: ['Legal Clearance', 'Valuation Report', 'NOC Certificate', 'Other'] },
+  { value: 'kyc', label: 'KYC Document', subTypes: ['Aadhaar Card', 'Voter ID', 'Driving License', 'Passport', OTHERS] },
+  { value: 'income', label: 'Income Proof', subTypes: ['Salary Slip (Last 3 Mo)', 'Bank Statement (6 Mo)', 'ITR / Form 16', 'Cash Flow / P&L', OTHERS] },
+  { value: 'property', label: 'Property Document', subTypes: ['Sale Deed / Agreement', 'Patta / Khata Certificate', 'Encumbrance Certificate (EC)', 'Approved Building Plan', 'Tax Receipt', OTHERS] },
+  { value: 'application', label: 'Application Form', subTypes: ['Signed Application Form', 'Customer Photograph', OTHERS] },
+  { value: 'other', label: 'Others', subTypes: [OTHERS] },
 ]
 
 /** The server's per-file limit (MAX_UPLOAD_BYTES). */
@@ -68,7 +72,8 @@ export function DocumentAttachModal({ entryId, entryCode, onClose, onSuccess }: 
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   const currentCategory = CATEGORIES.find((c) => c.value === category) || CATEGORIES[0]
-  const finalSubType = subType === 'Other' ? customSubType.trim() || 'Other' : subType
+  const finalSubType = subType === OTHERS ? customSubType.replace(/\s+/g, ' ').trim() : subType
+  const nameMissing = subType === OTHERS && !finalSubType
   const pendingCount = (pages.length ? 1 : 0) + files.length
 
   // Cleanup camera stream on unmount
@@ -180,6 +185,7 @@ export function DocumentAttachModal({ entryId, entryCode, onClose, onSuccess }: 
   const m = useMutation({
     mutationFn: async () => {
       if (!pendingCount) throw new Error('Choose files or scan a document first')
+      if (nameMissing) throw new Error('Type the name of the document, for example Ration card')
       const title = safeName(finalSubType || category)
       const total = pendingCount
       let n = 0
@@ -411,20 +417,20 @@ export function DocumentAttachModal({ entryId, entryCode, onClose, onSuccess }: 
             </Select>
           </Field>
 
-          <Field label="Document / Certificate Type">
+          <Field label="Document Type">
             <Select value={subType} onChange={(e) => setSubType(e.target.value)}>
               {currentCategory.subTypes.map((st) => (
                 <option key={st} value={st}>{st}</option>
               ))}
-              <option value="Other">Other (type manually)</option>
             </Select>
           </Field>
 
-          {subType === 'Other' && (
-            <Field label="Specific Document Name">
+          {subType === OTHERS && (
+            <Field label="Document name">
               <Input
-                placeholder="e.g. Electricity Bill, Salary Certificate"
+                placeholder="e.g. Ration card, Salary certificate"
                 value={customSubType}
+                maxLength={MAX_DOC_NAME}
                 onChange={(e) => setCustomSubType(e.target.value)}
               />
             </Field>

@@ -72,8 +72,8 @@ export default function Entries() {
 
       // 2. Search Query
       if (q) {
-        const name = (i.local?.person_name ?? i.server?.person_name ?? '').toLowerCase()
-        const phone = (i.local?.phone ?? i.server?.phone ?? '').toLowerCase()
+        const name = (i.server?.person_name ?? i.local?.person_name ?? '').toLowerCase()
+        const phone = (i.server?.phone ?? i.local?.phone ?? '').toLowerCase()
         const code = (i.local?.server_code ?? i.server?.entry_code ?? i.local?.entry_code ?? '').toLowerCase()
         if (!name.includes(q) && !phone.includes(q) && !code.includes(q)) return false
       }
@@ -133,12 +133,12 @@ export default function Entries() {
             <Pressable onPress={() => router.push({ pathname: '/entry/[id]', params: { id: l ? l.local_id : `s:${s!.id}` } })} style={st.item} accessibilityRole="button">
               <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
                 <View style={{ flex: 1, marginRight: 8 }}>
-                  <T style={st.name} numberOfLines={1}>{l?.person_name ?? s?.person_name}</T>
+                  <T style={st.name} numberOfLines={1}>{s?.person_name ?? l?.person_name}</T>
                   <T tone="mono" style={{ fontSize: 11, marginTop: 2 }}>{l?.server_code ?? s?.entry_code ?? l?.entry_code}</T>
                 </View>
                 {s ? <RagBadge value={s.rag} /> : null}
               </Row>
-              <T tone="small">{categoryLabel(l?.category ?? s!.category)} · Mobile {l?.phone ?? s?.phone} · {new Date(item.when).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</T>
+              <T tone="small">{categoryLabel(s?.category ?? l!.category)} · Mobile {s?.phone ?? l?.phone} · {new Date(item.when).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</T>
               <Row style={{ flexWrap: 'wrap', marginTop: 4, gap: 6 }}>
                 <Pill {...pill!} />
                 {statusText(s) && <Pill text={statusText(s)!} />}

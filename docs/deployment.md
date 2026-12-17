@@ -51,6 +51,24 @@ entry is accepted (never during Submit), stored once, and never replace the coor
 Privacy: the coordinates of Sales Officers' photos and entries are sent to the chosen provider (OpenStreetMap or Google).
 Mention this in your privacy notice. After 3 failed lookups a location stays without a name (coordinates unaffected).
 
+## 3c. Km from the branch office to the meeting point
+Every entry with GPS shows how far the meeting point (the GPS at Submit) is from the SO's branch office: on the web entry
+page, in the Entries export ("Km from branch", "Km measured"), in the field map pop-up and table, and on the phone's
+entry page. A background worker (`app/workers/distance.py`) works it out after the entry is accepted.
+- First enter each branch office's location: HR & Admin > Organization > edit the branch > "Branch office location"
+  (type `13.0827, 80.2707` or paste a Google Maps link; "Check in Google Maps" shows the pin). The table's "Location set"
+  column shows which branches still need one. Saving a new location works out that branch's entries again.
+- `DISTANCE_PROVIDER=straight` (default): the straight line on the map (free, no request).
+- `DISTANCE_PROVIDER=google`: the driving distance Google suggests (Routes API `computeRoutes`, driving, no traffic,
+  field mask `routes.distanceMeters`, billed as Compute Routes Essentials: one request per entry, plus one per entry of a
+  branch whose location changes). Needs the **Routes API** enabled on the `GOOGLE_MAPS_API_KEY` project and in the key's
+  API restrictions (google-maps-setup.md). If Google finds no route, or fails 3 times, the entry keeps the straight line
+  and says so ("in a straight line"). It is the route Google suggests, not the path the SO actually travelled.
+- `DISTANCE_PROVIDER=none`: off.
+- Entries made before the branch locations were entered: `docker compose exec backend python -m app.backfill_distance`
+  (add `--all` to work out every entry again, for example after switching from straight to google).
+Privacy: with google, the branch office and meeting-point coordinates are sent to Google.
+
 ## 4. Mobile app
 Build with the production API address baked in: `EXPO_PUBLIC_API_BASE_URL=https://<SITE_ADDRESS>` when building
 (steps in mobile-setup.md). Before a production release, remove `usesCleartextTraffic` from `mobile/app.json` (it is

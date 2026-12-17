@@ -1,10 +1,11 @@
-"""IRR settings: product mapping (product name -> HL / NHL), reasonableness bands, financial-year start, decimals.
+"""IRR settings: product mapping (product name -> HL / NHL), reasonableness bands, financial-year start, decimals,
+and which transactions of the Disbursement Register count as disbursements.
 
 Defaults are the answers we assumed while the client's questions are open (docs/irr-module.md, "Assumptions to
 confirm with Aham").
 """
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -12,8 +13,8 @@ from app.services.tabular import norm_header
 
 ProductClass = Literal["HL", "NHL"]
 TenureUnit = Literal["months", "years"]
-# Seeded mapping; the MIS adds every other product name of the register under IRR settings. A register whose product
-# column already says HL or NHL (Aham's "HL/NHL" column) needs no mapping.
+# Seeded mapping; the MIS adds every other product name of the register ("Scheme GROUP Name") under IRR settings. A
+# product cell that already says HL or NHL needs no mapping.
 DEFAULT_PRODUCT_MAP: dict[str, ProductClass] = {"Home Loan": "HL", "LAP": "NHL", "Loan Against Property": "NHL"}
 # How Aham's register (16 Nov 2026) spells branches that the branch master names differently: register name -> branch
 # name or code in Organization.
@@ -22,6 +23,21 @@ DEFAULT_BRANCH_ALIASES: dict[str, str] = {
     "Tiruvannamalai": "Thiruvannamalai", "Bangalore": "Bengaluru", "Chikkaballapur": "Chikkaballapura",
     "Hoskote": "Hosakote", "Mysore": "Mysuru", "Tumkur": "Tumakuru",
 }
+
+# The "Txn DESC" values of Aham's Disbursement Register that are real disbursements. Its other rows (Insurance
+# Disbursement, CGST, SGST, FEES AND CHARGES - ADJUST, ...) are skipped at upload.
+DEFAULT_COUNTED_TXNS: list[str] = ["DISBURSEMENT TXN", "EFT DISBURSEMENT"]
+# A "Txn DESC" containing one of these (any case) is a reversal: it excludes the disbursement it reverses
+REVERSAL_WORDS = ("revers", "cancel")
+
+
+def txn_key(name: str) -> str:
+    """How a transaction type is matched: case does not matter and runs of spaces count as one."""
+    return " ".join(str(name).split()).casefold()
+
+
+def is_reversal(desc: str) -> bool:
+    return any(w in desc.casefold() for w in REVERSAL_WORDS)
 
 
 def product_key(name: str) -> str:
@@ -50,14 +66,34 @@ class IrrConfig(BaseModel):
     bands: dict[ProductClass, Band | None] = Field(default_factory=dict)
     fy_start_month: int = Field(4, ge=1, le=12)  # 4 = the financial year starts on 1 April
     decimals: int = Field(2, ge=0, le=4)  # shown on screen and in exports
-    # How a tenure column whose heading does not say the unit ("Tenure", "TENURE") is read. Aham's register gives years.
-    # "Tenure in months" / "Tenure in years" always win. Tenures are stored in months either way.
+    # How a tenure column whose heading does not say the unit is read. The Disbursement Register's "Loan Period" says
+    # months, so this never applies to it. Tenures are stored in months either way.
     tenure_unit: TenureUnit = "years"
     # Register branch name -> branch name or code in Organization, for spellings that differ from the branch master
     branch_aliases: dict[str, str] = Field(default_factory=lambda: dict(DEFAULT_BRANCH_ALIASES))
+    # "Txn DESC" values that count as disbursements; any other row of the register is skipped (reversals aside)
+    counted_txns: list[Annotated[str, Field(max_length=100)]] = Field(
+        default_factory=lambda: list(DEFAULT_COUNTED_TXNS), max_length=50)
 
     @model_validator(mode="after")
     def _check(self):
+        txns: list[str] = []
+        seen_txn: dict[str, str] = {}
+        for name in self.counted_txns:
+            name = " ".join(name.split())
+            if not name:
+                raise ValueError("A transaction type in the list of transactions counted as disbursements is empty")
+            if txn_key(name) in seen_txn:
+                raise ValueError(f"'{name}' and '{seen_txn[txn_key(name)]}' are the same transaction type; keep one")
+            if is_reversal(name):
+                raise ValueError(f"'{name}' is a reversal (it says reversal or cancel), so it cannot count as a "
+                                 "disbursement")
+            seen_txn[txn_key(name)] = name
+            txns.append(name)
+        if not txns:
+            raise ValueError("List at least one transaction type that counts as a disbursement, for example "
+                             "DISBURSEMENT TXN")
+        self.counted_txns = txns
         aliases: dict[str, str] = {}
         seen_alias: dict[str, str] = {}
         for name, target in self.branch_aliases.items():
@@ -87,6 +123,9 @@ class IrrConfig(BaseModel):
 
     def class_by_key(self) -> dict[str, ProductClass]:
         return {product_key(n): c for n, c in self.product_map.items()}
+
+    def counted_keys(self) -> frozenset[str]:
+        return frozenset(txn_key(t) for t in self.counted_txns)
 
     def band(self, product_class: str) -> tuple[Decimal, Decimal] | None:
         b = self.bands.get(product_class)  # type: ignore[call-overload]

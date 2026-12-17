@@ -3,7 +3,7 @@ import { discardTop, type DraftLike, hasContent, leftAtText, putAside, restoreTo
 
 // made-up values only
 const blank = (id: string): DraftLike => ({
-  draftId: id, category: null, cpSubtype: null, name: '', phone: '', purpose: '', description: '', keka: '', photos: [],
+  draftId: id, category: null, cpSubtype: null, name: '', phone: '', purpose: '', description: '', photos: [],
   voice: { mode: null, consentId: null }, review: null,
 })
 const typed = (id: string, name = 'Ravi Kumar'): DraftLike => ({ ...blank(id), name })

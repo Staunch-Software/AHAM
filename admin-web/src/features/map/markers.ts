@@ -13,6 +13,9 @@ export interface MapMarker {
   rag: string
   submitted_at_device: string
   place_name: string | null
+  /** km from the SO's branch office (backend workers/distance.py); null until worked out */
+  branch_km?: number | null
+  branch_km_method?: string | null
 }
 
 /** GPS accuracy is a radius in metres. Over 100 m (or unknown) must not look as precise as a good fix. */
@@ -49,6 +52,7 @@ export function popupLines(m: MapMarker): string[] {
     `Sales Officer: ${m.so_name} (${m.branch})`,
     `RAG: ${m.rag}`,
     ...(m.place_name ? [`Place: ${m.place_name}`] : []),
+    ...(m.branch_km != null ? [`${m.branch_km.toFixed(1)} km from the branch${m.branch_km_method === 'road' ? ' by road' : ' (straight line)'}`] : []),
     `Accuracy: ${m.accuracy_m != null ? `±${Math.round(m.accuracy_m)} m` : 'unknown'} (${ACCURACY_TEXT[acc]})`,
   ]
 }

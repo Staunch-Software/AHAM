@@ -81,6 +81,12 @@ class SankalpEntry(Base):
     place_name: Mapped[str | None] = mapped_column(String(300))
     place_status: Mapped[str] = mapped_column(String(10), default="pending", server_default="pending")
     place_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    # Km from the SO's branch office to the meeting point (this GPS): by road from Google, or the straight line when
+    # Google finds no route. distance_status: pending | done | no_gps | no_branch_location | off (workers/distance.py)
+    branch_km: Mapped[float | None] = mapped_column(Numeric(7, 2))
+    branch_km_method: Mapped[str | None] = mapped_column(String(10))  # road | straight
+    distance_status: Mapped[str | None] = mapped_column(String(20), index=True)
+    distance_attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     # Delivery
     received_at_server: Mapped[datetime] = _ts()
     idempotency_key: Mapped[str] = mapped_column(String(100))

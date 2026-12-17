@@ -42,6 +42,20 @@ pages always show the accuracy (±m); treat the name as a convenience and the co
    ```
    The background worker redoes them; existing names stay visible until replaced.
 
+## 2b. Server key: km by road from the branch office
+1. APIs & Services -> Library -> **Routes API** -> Enable (same project as the server key above).
+2. Open the server key -> *API restrictions*: add **Routes API** next to Geocoding API.
+3. In `.env` (production: `.env.prod`): `DISTANCE_PROVIDER=google`. Restart the backend.
+4. Enter each branch office's location (HR & Admin > Organization), then queue the existing entries:
+   ```
+   docker compose exec backend python -m app.backfill_distance
+   ```
+5. Check: open an entry with GPS; "Km from the branch office" shows "… km by road from … branch" within seconds. "in a
+   straight line" means Google refused or found no route: `docker compose logs backend` shows `road distance failed`
+   with Google's reason (usually the Routes API is not enabled or not in the key's API restrictions).
+Pricing (Google's India list, checked 2026-12-16): 70,000 Compute Routes Essentials requests a month free, then
+US$1.50 per 1,000. Set a quota on the Routes API (APIs & Services -> Routes API -> Quotas) as for Geocoding.
+
 ## 3. Browser key: the field map
 1. APIs & Services -> Library -> **Maps JavaScript API** -> Enable.
 2. Create a second API key. *API restrictions* = Maps JavaScript API only. *Application restrictions* = Websites, with

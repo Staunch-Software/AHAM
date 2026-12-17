@@ -70,6 +70,10 @@ export interface EntryRow {
   source?: 'app' | 'import' | 'takeoff'  // takeoff: loaded from the Takeoff master workbook
   has_location: boolean
   place_name: string | null
+  /** km from the SO's branch office to the meeting point (backend workers/distance.py) */
+  branch_km?: number | null
+  branch_km_method?: 'road' | 'straight' | null
+  distance_status?: 'pending' | 'done' | 'no_gps' | 'no_branch_location' | 'off' | null
 }
 
 export interface Photo {

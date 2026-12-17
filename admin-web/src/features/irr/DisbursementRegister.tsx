@@ -6,7 +6,7 @@ import { api, download, errorMessage } from '../../services/api'
 import { tableCells } from '../../services/exporting'
 import { ERROR_HEADER, errorCells, ExportButtons, fmtDay, fmtIrr, fmtNum, RowError, RowErrors } from './shared'
 
-interface Summary { rows: number; new: number; replaced: number; excluded: number; exceptions: number; errors: number; no_account?: number }
+interface Summary { rows: number; skipped?: number; new: number; replaced: number; excluded: number; exceptions: number; errors: number; no_account?: number }
 interface Result { dry_run: boolean; summary: Summary; errors: RowError[]; columns: Record<string, string>; notes?: string[]; batch_id?: string }
 interface Batch { id: string; filename: string; uploaded_by: string; created_at: string; rows_total: number; rows_error: number; summary: Summary | null; errors: RowError[] }
 interface ReconRow { label: string; code?: string; region?: string; rows: number; included: number; excluded: number; exceptions: number; amount: number; average_tenure: number | null; irr: number | null }
@@ -14,7 +14,8 @@ type MonthRow = ReconRow & { tenure: number; denominator: number; weighted_roi: 
 interface Recon { from: string; to: string; decimals: number; branches: ReconRow[]; regions: ReconRow[]; total: ReconRow; months: MonthRow[]; year: MonthRow; checks: { name: string; ok: boolean; detail: string }[] }
 
 const SUMMARY: [keyof Summary, string][] = [
-  ['rows', 'Rows in the file'], ['new', 'New disbursements'], ['replaced', 'Replaced (uploaded before)'],
+  ['rows', 'Rows in the file'], ['skipped', 'Not counted as disbursements (insurance, GST, fees …)'],
+  ['new', 'New disbursements'], ['replaced', 'Replaced (uploaded before)'],
   ['excluded', 'Excluded (cancelled / reversed)'], ['exceptions', 'Exceptions (tenure or ROI missing, zero or negative)'], ['errors', 'Rows with errors (not saved)'],
   ['no_account', 'Saved without a loan account'],
 ]
@@ -38,7 +39,7 @@ function UploadCard() {
   })
   const tooLarge = (send.error as { response?: { status?: number } } | null)?.response?.status === 413
   return (
-    <Card title="Upload the Disbursement Register" subtitle="CSV or Excel. One row per disbursement (tranche). Columns: Loan account number, Disbursement reference (optional), Disbursement date, Product (or HL/NHL), Branch (code or name), Disbursed amount, Tenure (in months or years), ROI % (16 or 0.16), Status (optional), Customer name (optional). Aham's own register is read as it is. A row uploaded again replaces the earlier copy."
+    <Card title="Upload the Disbursement Register" subtitle="Aham's Disbursement Register export as it is (CSV or Excel, first sheet, headings in row 1). Columns read: LOAN CODE, Disbursement Sr. no., Disbursement / Reversal Date, Scheme GROUP Name, Branch Name, Disbursement / Reversal Amount, Loan Period (months), Interest Rate (%), Txn DESC and BORNAME (optional); the other columns are ignored. Only the transactions listed under IRR settings count as disbursements (DISBURSEMENT TXN and EFT DISBURSEMENT unless changed); a reversal excludes the disbursement with the same loan code and amount. A row uploaded again replaces the earlier copy."
       actions={<div className="flex gap-1">
         <Button variant="ghost" small onClick={() => download('/irr/disbursements/template', { format: 'csv' }, 'disbursement_register_template.csv')}><Download size={14} aria-hidden="true" />Template (CSV)</Button>
         <Button variant="ghost" small onClick={() => download('/irr/disbursements/template', { format: 'xlsx' }, 'disbursement_register_template.xlsx')}><Download size={14} aria-hidden="true" />Template (Excel)</Button>

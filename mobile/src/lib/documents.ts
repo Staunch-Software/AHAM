@@ -7,14 +7,7 @@ import { UPLOAD_TIMEOUT_MS } from './config'
 import { jpegsToPdf } from './pdf'
 import { CameraDenied } from './photos'
 
-/** Same categories as the web dashboard's "Attach Document" dialog, so an entry's documents look the same everywhere. */
-export const DOC_CATEGORIES: { value: string; label: string; subTypes: string[] }[] = [
-  { value: 'kyc', label: 'KYC Document', subTypes: ['Aadhaar Card', 'PAN Card', 'Voter ID', 'Driving License', 'Passport'] },
-  { value: 'income', label: 'Income Proof', subTypes: ['Salary Slip (Last 3 Mo)', 'Bank Statement (6 Mo)', 'ITR / Form 16', 'Cash Flow / P&L'] },
-  { value: 'property', label: 'Property Document', subTypes: ['Sale Deed / Agreement', 'Patta / Khata Certificate', 'Encumbrance Certificate (EC)', 'Approved Building Plan', 'Tax Receipt'] },
-  { value: 'application', label: 'Application Form', subTypes: ['Signed Application Form', 'Customer Photograph', 'Loan Agreement', 'Cheque / NACH Mandate'] },
-  { value: 'other', label: 'Certificate / Other', subTypes: ['Legal Clearance', 'Valuation Report', 'NOC Certificate', 'Other'] },
-]
+export { DOC_CATEGORIES, docSubType, MAX_DOC_NAME, OTHERS } from './docTypes'
 
 /** The server's per-file limit (MAX_UPLOAD_BYTES): checked here first so the user gets a clear message. */
 export const MAX_DOC_BYTES = 15 * 1024 * 1024

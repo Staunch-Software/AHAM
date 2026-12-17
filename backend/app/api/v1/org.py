@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import current_user, require_any_perm, require_perm
 from app.core.db import get_session
-from app.models import Branch, Cluster, Company, RefreshToken, Region, User, UserBranchAssignment
+from app.models import Branch, Cluster, Company, RefreshToken, Region, SankalpEntry, User, UserBranchAssignment
 from app.schemas.org import (
     BranchIn,
     BranchOut,
@@ -208,11 +208,22 @@ async def patch_branch(branch_id: uuid.UUID, body: BranchPatch, admin: User = De
         cluster_id = data.get("cluster_id", b.cluster_id)
         region_id = data.get("region_id", None if "cluster_id" in data and data["cluster_id"] else b.region_id)
         data["region_id"] = await _branch_refs(s, admin.company_id, region_id, cluster_id)
+    if ("latitude" in data) != ("longitude" in data) or (data.get("latitude") is None) != (data.get("longitude") is None):
+        raise HTTPException(422, "Give the branch location as both latitude and longitude, or clear both")
+    moved = "latitude" in data and (_num(data["latitude"]) != _num(b.latitude) or _num(data["longitude"]) != _num(b.longitude))
     for k, v in data.items():
         setattr(b, k, v)
-    audit(s, admin, "branch.update", "branch", b.id)
+    if moved:
+        # every entry of this branch with GPS gets its km from the branch office worked out again (workers/distance.py)
+        await s.execute(update(SankalpEntry).where(SankalpEntry.branch_id == b.id, SankalpEntry.latitude.is_not(None))
+                        .values(distance_status="pending", distance_attempts=0))
+    audit(s, admin, "branch.update", "branch", b.id, {"location_changed": True} if moved else None)
     await _commit(s)
     return b
+
+
+def _num(v) -> float | None:
+    return None if v is None else round(float(v), 6)
 
 
 @router.get("/org/managers")

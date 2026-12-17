@@ -42,15 +42,6 @@ export function istDate(d: Date): string {
   return `${t.y}-${p2(t.mo)}-${p2(t.d)}`
 }
 
-/** "HH:MM" -> "HH:MM:00", or null when blank. Throws for a time that is not a real time. */
-export function kekaTime(raw: string): string | null {
-  const v = raw.trim()
-  if (!v) return null
-  const m = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(v)
-  if (!m) throw new Error('Use 24-hour HH:MM, e.g. 09:15')
-  return `${p2(Number(m[1]))}:${m[2]}:00`
-}
-
 export const CATEGORIES = [
   { key: 'lead', label: 'Lead', hint: 'Wants a home loan' },
   { key: 'prospect', label: 'Prospect', hint: 'May need one later' },

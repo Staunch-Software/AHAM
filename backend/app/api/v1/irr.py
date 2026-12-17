@@ -13,7 +13,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import false, func, select, update
+from sqlalchemy import case, false, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -445,9 +445,11 @@ async def report_trend(
 
 
 # ---------------------------------------------------------------- loan-level detail (audit)
-DETAIL_HEADER = ["Loan account number", "Disbursement reference", "Disbursement date", "Branch code", "Branch",
-                 "Region", "Product", "Product class", "Disbursed amount (₹)", "Tenure (months)", "ROI (%)",
-                 "Weight (amount × tenure)", "Transaction IRR (amount × tenure × ROI)"]
+# The columns that come from the Disbursement Register keep its headings; the computed ones keep their names
+DETAIL_HEADER = ["LOAN CODE", "Disbursement Sr. no.", "Disbursement / Reversal Date", "Branch code", "Branch Name",
+                 "Region", "Scheme GROUP Name", "Product class", "Disbursement / Reversal Amount (₹)",
+                 "Loan Period (months)", "Interest Rate (%)", "Weight (amount × tenure)",
+                 "Transaction IRR (amount × tenure × ROI)"]
 
 
 @router.get("/export/complete-workbook")
@@ -793,8 +795,9 @@ async def reconciliation(date_from: date | None = None, date_to: date | None = N
 
 
 # ---------------------------------------------------------------- exceptions
-EXC_HEADER = ["Loan account number", "Disbursement reference", "Disbursement date", "Branch", "Region", "Product",
-              "Disbursed amount (₹)", "Tenure (months)", "ROI (%)", "Problem", "Corrected on"]
+EXC_HEADER = ["LOAN CODE", "Disbursement Sr. no.", "Disbursement / Reversal Date", "Branch Name", "Region",
+              "Scheme GROUP Name", "Disbursement / Reversal Amount (₹)", "Loan Period (months)", "Interest Rate (%)",
+              "Problem", "Corrected on"]
 
 
 def _exception_out(d: Disbursement, scope: Scope) -> dict:
@@ -932,6 +935,8 @@ async def put_settings(body: IrrConfig, user: User = Depends(require_perm("irr.m
 # ---------------------------------------------------------------- Disbursement Register upload
 @router.get("/disbursements/template")
 async def template(format: Fmt = "csv", user: User = Depends(require_perm("irr.manage"))):
+    """The columns the upload reads from Aham's Disbursement Register export, with made-up rows. The real export has
+    many more columns; they are ignored."""
     header = [register.LABELS[f] for f in register.COLUMNS]
     return _file(format, "disbursement_register_template", header, register.TEMPLATE_ROWS, "Disbursement register")
 
@@ -946,12 +951,45 @@ async def upload_history(user: User = Depends(require_perm("irr.manage")), s: As
              "errors": b.errors or []} for b, name in (await s.execute(q)).all()]
 
 
+async def _saved_reversals(s: AsyncSession, cid: uuid.UUID, parsed: register.Parsed,
+                           file_keys: set[str]) -> list[tuple[uuid.UUID, str]]:
+    """The reversals of the file whose disbursement is not in the file: each takes one saved disbursement of the same
+    loan code and amount (one not excluded yet first, the latest first; else one already excluded, so uploading the
+    reversal again changes nothing). A reversal that finds none is a row error. Returns (disbursement id, Txn DESC)."""
+    if not parsed.reversals:
+        return []
+    D = Disbursement
+    accounts = sorted({r["account"] for r in parsed.reversals})
+    found = []
+    for i in range(0, len(accounts), 5000):
+        found += (await s.execute(select(D.id, D.loan_account, D.amount, D.excluded, D.disbursement_date, D.dedup_key)
+                                  .where(D.company_id == cid, D.loan_account.in_(accounts[i:i + 5000])))).all()
+    # a disbursement that is also in this file is that row of the file (it replaces the saved copy)
+    found = sorted((c for c in found if c.dedup_key not in file_keys),
+                   key=lambda c: (c.excluded, -c.disbursement_date.toordinal()))
+    used: set[uuid.UUID] = set()
+    hits = []
+    for rev in parsed.reversals:
+        hit = next((c for c in found if c.id not in used and c.loan_account == rev["account"]
+                    and c.amount == rev["amount"]), None)
+        if hit is None:
+            parsed.errors.append(register.unmatched_reversal(rev))
+        else:
+            used.add(hit.id)
+            hits.append((hit.id, rev["desc"]))
+    parsed.errors.sort(key=lambda e: e["row"])
+    return hits
+
+
 @router.post("/disbursements")
 async def upload_register(file: UploadFile = File(...), dry_run: bool = Form(False),
                           user: User = Depends(require_perm("irr.manage")), s: AsyncSession = Depends(get_session)):
-    """The Disbursement Register (CSV or Excel). With dry_run=true nothing is saved and the answer says what would
-    happen. A row already uploaded (same loan account + disbursement reference, or loan account + date + amount when
-    there is no reference) is replaced, so uploading a file twice never counts a disbursement twice."""
+    """Aham's Disbursement Register export (CSV or Excel), read by its own headings. With dry_run=true nothing is saved
+    and the answer says what would happen. Only the transactions counted as disbursements (IRR settings) are saved;
+    the other rows of a loan are skipped and counted. A reversal excludes the disbursement with the same loan code and
+    amount, in the file or saved before. A row already uploaded (same loan code + Sr. no., or loan code + date +
+    amount when there is no Sr. no.) is replaced, so uploading a file twice never counts a disbursement twice; a
+    disbursement once reversed stays excluded."""
     data = await file.read(MAX_FILE_BYTES + 1)
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(413, "The file is larger than 10 MB. Split it into smaller files")
@@ -965,7 +1003,8 @@ async def upload_register(file: UploadFile = File(...), dry_run: bool = Form(Fal
     if missing:
         found = ", ".join(f"'{h}'" for h in labels if h) or "none"
         raise HTTPException(422, f"Missing column{'s' if len(missing) > 1 else ''}: {', '.join(missing)}. "
-                                 f"Columns found in the file: {found}.{register.rate_hint(labels, missing)} "
+                                 "This upload expects Aham's Disbursement Register export, with its headings as they "
+                                 f"are. Columns found in the file: {found}.{register.rate_hint(labels, missing)} "
                                  "Download the template for the expected headings.")
     if not rows:
         raise HTTPException(422, "The file has a heading row but no disbursements below it")
@@ -973,15 +1012,20 @@ async def upload_register(file: UploadFile = File(...), dry_run: bool = Form(Fal
     cfg = await load_config(s, cid)
     branches = await _branch_lookup(s, cid, cfg)
     parsed = register.parse_register(rows, cols, register.Lookups(branches, cfg.class_by_key(),
-                                                                  await company_today(s, cid), cfg.tenure_unit))
+                                                                  await company_today(s, cid), cfg.tenure_unit,
+                                                                  cfg.counted_keys()))
     keys = [r["dedup_key"] for r in parsed.records]
     existing: set[str] = set()
     for i in range(0, len(keys), 5000):
         existing |= set((await s.execute(select(Disbursement.dedup_key).where(
             Disbursement.company_id == cid, Disbursement.dedup_key.in_(keys[i:i + 5000])))).scalars().all())
+    reversed_saved = await _saved_reversals(s, cid, parsed, set(keys))
+    note = register.reversal_note(parsed.reversed_in_file, len(reversed_saved))
+    if note:
+        parsed.notes.append(note)
     error_rows = len({e["row"] for e in parsed.errors})
-    summary = {"rows": len(rows), "new": len(keys) - len(existing), "replaced": len(existing),
-               "excluded": sum(r["excluded"] for r in parsed.records),
+    summary = {"rows": len(rows), "skipped": parsed.skipped_rows, "new": len(keys) - len(existing),
+               "replaced": len(existing), "excluded": parsed.reversed_in_file + len(reversed_saved),
                "exceptions": sum(1 for r in parsed.records if r["exception"]), "errors": error_rows,
                "no_account": sum(1 for r in parsed.records if not r["loan_account"])}
     columns = {register.LABELS[f]: names[0] for f, names in cols.items() if names}
@@ -998,12 +1042,20 @@ async def upload_register(file: UploadFile = File(...), dry_run: bool = Form(Fal
                "branch_id", "region_id", "amount", "tenure_months", "roi", "status", "excluded", "exception",
                "customer_name", "import_batch_id", "source_row")
     values = [{"id": uuid.uuid4(), "company_id": cid, "import_batch_id": batch.id, **r} for r in parsed.records]
+    D = Disbursement
     for i in range(0, len(values), 1000):
-        stmt = pg_insert(Disbursement).values(values[i:i + 1000])
+        stmt = pg_insert(D).values(values[i:i + 1000])
+        new = stmt.excluded
         await s.execute(stmt.on_conflict_do_update(
             constraint="uq_irr_disbursement_key",
-            set_={**{c: stmt.excluded[c] for c in replace}, "corrected_by": None, "corrected_at": None,
-                  "updated_at": func.now()}))
+            set_={**{c: new[c] for c in replace}, "corrected_by": None, "corrected_at": None, "updated_at": func.now(),
+                  # a disbursement reversed by an earlier upload stays excluded when it is uploaded again
+                  "excluded": D.excluded | new.excluded,
+                  "status": case((D.excluded & ~new.excluded, D.status), else_=new.status),
+                  "exception": case((D.excluded, None), else_=new.exception)}))
+    for did, desc in reversed_saved:
+        await s.execute(update(D).where(D.id == did, D.company_id == cid).values(
+            excluded=True, exception=None, status=desc, updated_at=func.now()))
     audit(s, user, "import.disbursement", "import", batch.id, summary)
     await s.commit()
     return {**result, "batch_id": str(batch.id)}

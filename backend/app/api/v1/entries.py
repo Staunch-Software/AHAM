@@ -28,12 +28,15 @@ from app.models import (
     SankalpEntry,
     User,
 )
+from app.security.rbac import has_perm
 from app.services import calendar
+from app.services.distance import distance_status_for_api
 from app.services.geocoding import place_status_for_api
 from app.services.periods import tz_of
 from app.services.phone import clean_phone, is_valid_phone
-from app.services.reference import holiday_set
+from app.services.reference import audit, holiday_set
 from app.services.sankalp import rules
+from app.services.sankalp.handoff import NOT_EDITABLE, edit_entry, not_editable_reason
 from app.services.sankalp.ops import company_today
 from app.services.sankalp.views import calling_detail, current_status
 from app.services.scope import entry_scope
@@ -83,6 +86,16 @@ class EntryIn(BaseModel):
         return v
 
 
+class EntryEditIn(BaseModel):
+    """The SO's correction of their own entry before a caller has it (every editable field, as on the form)."""
+    category: Literal[tuple(rules.CATEGORIES)]  # type: ignore[valid-type]
+    cp_subtype_id: uuid.UUID | None = None
+    person_name: str = Field(max_length=200)
+    phone: str = Field(max_length=50)
+    purpose: str | None = Field(None, max_length=150)
+    description: str = Field(max_length=2000)
+
+
 def _f(v):
     return None if v is None else float(v)
 
@@ -109,15 +122,18 @@ def _replay(e: SankalpEntry, user: User, req_hash: str) -> dict:
     return _receipt(e, True)
 
 
-async def converted_lead(s: AsyncSession, company_id: uuid.UUID, phone: str) -> dict | None:
+async def converted_lead(s: AsyncSession, company_id: uuid.UUID, phone: str,
+                         exclude_id: uuid.UUID | None = None) -> dict | None:
     """The earlier entry that already made this mobile number a lead (a TCS lead ID on its lead card, or a login),
-    with a message saying so; None when there is none. A converted lead is not entered again, by any SO."""
-    row = (await s.execute(
-        select(SankalpEntry, User.full_name, LeadCard.lead_id).join(User, User.id == SankalpEntry.so_user_id)
-        .outerjoin(LeadCard, LeadCard.entry_id == SankalpEntry.id)
-        .where(SankalpEntry.company_id == company_id, SankalpEntry.phone == phone,
-               or_(LeadCard.lead_id.is_not(None), SankalpEntry.tcs_id.is_not(None)))
-        .order_by(SankalpEntry.submitted_at_device).limit(1))).first()
+    with a message saying so; None when there is none. A converted lead is not entered again, by any SO.
+    exclude_id: the entry being edited, which never blocks itself."""
+    stmt = (select(SankalpEntry, User.full_name, LeadCard.lead_id).join(User, User.id == SankalpEntry.so_user_id)
+            .outerjoin(LeadCard, LeadCard.entry_id == SankalpEntry.id)
+            .where(SankalpEntry.company_id == company_id, SankalpEntry.phone == phone,
+                   or_(LeadCard.lead_id.is_not(None), SankalpEntry.tcs_id.is_not(None))))
+    if exclude_id:
+        stmt = stmt.where(SankalpEntry.id != exclude_id)
+    row = (await s.execute(stmt.order_by(SankalpEntry.submitted_at_device).limit(1))).first()
     if not row:
         return None
     e, so_name, lead_id = row
@@ -176,6 +192,7 @@ async def add_entry(s: AsyncSession, so: User, *, category: str, subtype: CpSubt
         latitude=loc.latitude, longitude=loc.longitude, accuracy_m=loc.accuracy_m,
         location_fix_at_device=loc.fix_at_device,
         location_status="obtained" if has_fix else (loc.status if loc.status != "obtained" else "unavailable"),
+        distance_status="pending" if has_fix and loc.longitude is not None else "no_gps",
         received_at_server=received, idempotency_key=idempotency_key, client_entry_id=client_entry_id,
         request_hash=req_hash, photo_count=photo_count, call_group=rules.CALL_GROUP[category],
         rag="PENDING" if rules.CALL_GROUP[category] != "none" else "NA", source=source, import_batch_id=import_batch_id,
@@ -302,6 +319,8 @@ def entry_row(e: SankalpEntry, so: User | None, branch: Branch | None, region: R
         "lead_outcome": e.lead_outcome, "tcs_id": e.tcs_id, "customer_validated": e.customer_validated,
         "sankalp_success": e.sankalp_success, "photo_count": e.photo_count,
         "has_location": e.latitude is not None, "place_name": e.place_name, "source": e.source,
+        "branch_km": _f(e.branch_km), "branch_km_method": e.branch_km_method,
+        "distance_status": distance_status_for_api(e.distance_status),
     }
 
 
@@ -467,7 +486,33 @@ async def get_entry(entry_id: uuid.UUID, user: User = Depends(require_perm("entr
         "history": await readable_history(s, events),
     }
     detail.update(await calling_detail(s, user, e))
+    # the SO's Edit button: their own entry, until a caller is assigned
+    if user.id == e.so_user_id and has_perm(user.role, "entries.create"):
+        reason = await not_editable_reason(s, e, user)
+        detail.update({"editable": reason is None, "not_editable_reason": NOT_EDITABLE.get(reason) if reason else None,
+                       "cp_subtype_id": str(e.cp_subtype_id) if e.cp_subtype_id else None})
+    else:
+        detail["editable"] = False
     return detail
+
+
+@router.patch("/entries/{entry_id}")
+async def edit_own_entry(entry_id: uuid.UUID, body: EntryEditIn, user: User = Depends(require_perm("entries.create")),
+                         s: AsyncSession = Depends(get_session)):
+    """The SO corrects their own entry until a caller is assigned (handoff.edit_entry). 409 not_editable after that."""
+    e = await get_scoped_entry(s, user, entry_id)
+    if e.so_user_id != user.id:
+        raise HTTPException(403, {"code": "not_your_entry", "message": "Only the SO who made the entry can edit it"})
+    changes = await edit_entry(s, e, user, person_name=body.person_name, phone_raw=body.phone, category=body.category,
+                               cp_subtype_id=body.cp_subtype_id, purpose=body.purpose, description=body.description)
+    if changes:
+        audit(s, user, "entry.edit", "entry", e.id, {"entry_code": e.entry_code, "changes": changes})
+    await s.commit()
+    return {"id": str(e.id), "entry_code": e.entry_code, "changes": changes, "person_name": e.person_name,
+            "phone": e.phone, "category": e.category, "category_label": rules.CATEGORIES.get(e.category, e.category),
+            "cp_subtype_id": str(e.cp_subtype_id) if e.cp_subtype_id else None, "cp_subtype_label": e.cp_subtype_label,
+            "purpose": e.purpose, "description": e.description, "selection_status": e.selection_status,
+            "current_status": current_status(e)}
 
 
 # ---------------------------------------------------------------- the SO's own day

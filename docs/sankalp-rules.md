@@ -38,6 +38,16 @@ tracker row and the login register by `ops.recompute()`, which runs after every 
 - The call-centre flow replaces the old report review (approve / send back). Photos stay on entries as evidence.
 - RTM = Cluster Manager, RBH = Region Manager. Where a branch has no cluster, its BM does the RTM's corrections.
 - The six categories are fixed; the editable list is the **CP sub-type** (asked only for a Contact Point).
+- **The SO edits their own entry until a caller is assigned** (app 1.9.0, `handoff.edit_entry`, `PATCH /entries/{id}`):
+  customer name, number, category (with CP sub-type), purpose and meeting discussion. Never the Entry ID, the Submit
+  time, the dates, the GPS or the photos. Locked once a caller is assigned (at the daily run when the branch has a caller
+  of the day, or when the master owner assigns one under "Work with no caller"), once anyone has called, once there is a
+  login outcome, and at the first daily run that decides the entry is not called (repeat, duplicate, 30-day and so on;
+  Existing Customer / Applicant entries also lock at that run). A new number or call group after the run picked the
+  entry sends it back to the next daily run, which checks it again. Each edit is in the entry's history (old -> new) and
+  the audit log. Online only: the phone never queues an edit.
+- The **Keka photo time** field was removed from the app (1.9.0). Old values still show; the column stays for older
+  apps and bulk import.
 
 ## Assumptions (please confirm)
 - "Genuine" Lead/Prospect (target 5 a day) counts Lead and Prospect entries that are not a repeat entry by the same SO

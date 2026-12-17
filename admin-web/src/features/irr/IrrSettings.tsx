@@ -11,11 +11,11 @@ type TenureUnit = 'months' | 'years'
 interface Band { min: number; max: number }
 interface Config {
   product_map: Record<string, ProductClass>; bands: Partial<Record<ProductClass, Band>>; fy_start_month: number; decimals: number
-  tenure_unit: TenureUnit; branch_aliases: Record<string, string>
+  tenure_unit: TenureUnit; branch_aliases: Record<string, string>; counted_txns: string[]
 }
 interface Form {
   products: { name: string; cls: ProductClass }[]; bands: Record<ProductClass, { min: string; max: string }>; fy_start_month: number; decimals: number
-  tenure_unit: TenureUnit; aliases: { name: string; branch: string }[]
+  tenure_unit: TenureUnit; aliases: { name: string; branch: string }[]; txns: string[]
 }
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
@@ -25,10 +25,12 @@ const toForm = (c: Config): Form => ({
   bands: Object.fromEntries(CLASSES.map((k) => [k, { min: c.bands[k]?.min?.toString() ?? '', max: c.bands[k]?.max?.toString() ?? '' }])) as Form['bands'],
   fy_start_month: c.fy_start_month, decimals: c.decimals,
   tenure_unit: c.tenure_unit ?? 'years', aliases: Object.entries(c.branch_aliases ?? {}).map(([name, branch]) => ({ name, branch })),
+  txns: [...(c.counted_txns ?? [])],
 })
 
 const toConfig = (f: Form): Config => ({
   tenure_unit: f.tenure_unit,
+  counted_txns: f.txns.map((t) => t.trim()).filter(Boolean),
   branch_aliases: Object.fromEntries(f.aliases.filter((a) => a.name.trim() && a.branch).map((a) => [a.name.trim(), a.branch])),
   product_map: Object.fromEntries(f.products.filter((p) => p.name.trim()).map((p) => [p.name.trim(), p.cls])),
   bands: Object.fromEntries(CLASSES.filter((k) => f.bands[k].min.trim() || f.bands[k].max.trim())
@@ -36,7 +38,7 @@ const toConfig = (f: Form): Config => ({
   fy_start_month: f.fy_start_month, decimals: f.decimals,
 })
 
-/** Product mapping, expected ranges, financial-year start and decimals (docs/irr-module.md, assumptions 3, 8 and 9). */
+/** Product mapping, transactions counted as disbursements, expected ranges, financial-year start and decimals (docs/irr-module.md, assumptions 3, 6, 8 and 9). */
 export default function IrrSettings() {
   const { can } = useAuth()
   const qc = useQueryClient()
@@ -59,6 +61,7 @@ export default function IrrSettings() {
   const set = (f: Partial<Form>) => setForm({ ...form, ...f })
   const setProduct = (i: number, p: Partial<Form['products'][number]>) => set({ products: form.products.map((x, j) => (j === i ? { ...x, ...p } : x)) })
   const setAlias = (i: number, p: Partial<Form['aliases'][number]>) => set({ aliases: form.aliases.map((x, j) => (j === i ? { ...x, ...p } : x)) })
+  const setTxn = (i: number, t: string) => set({ txns: form.txns.map((x, j) => (j === i ? t : x)) })
   // a saved name may point at a branch by its code, or at one this company does not have: keep it choosable as written
   const branchOptions = (current: string) => {
     const names = (branches ?? []).map((b) => b.name)
@@ -87,11 +90,22 @@ export default function IrrSettings() {
           {edit && <Button className="mt-3" small variant="secondary" onClick={() => set({ products: [...form.products, { name: '', cls: 'NHL' }] })}><Plus size={14} aria-hidden="true" />Add product</Button>}
         </Card>
 
-        <Card title="Reading the register" subtitle="Aham's register can be uploaded as it is. Set here what its columns do not say.">
-          <div className="max-w-md">
-            <Field label="A column headed just “Tenure” is in" hint="A heading that says “in months” or “in years” always wins. Tenures are kept in months; the IRR is the same either way.">
+        <Card title="Reading the register" subtitle="Aham's Disbursement Register export is uploaded as it is. Set here what its columns do not say.">
+          <p className="text-sm font-medium text-slate-700">Transactions counted as disbursements</p>
+          <p className="mb-3 text-xs text-slate-500">The register has a row for every transaction of a loan. Only the rows whose “Txn DESC” is listed here are disbursements; the others (insurance, GST, fees …) are skipped and counted at upload. Capitals and spaces do not matter. A “Txn DESC” that says reversal or cancel is never counted: it excludes the disbursement with the same loan code and amount. A change applies from the next upload.</p>
+          <ul className="space-y-2">
+            {form.txns.map((t, i) => (
+              <li key={i} className="flex flex-wrap items-center gap-2">
+                <Input className="max-w-xs" aria-label={`Transaction counted as a disbursement ${i + 1}`} value={t} disabled={!edit} onChange={(e) => setTxn(i, e.target.value)} />
+                {edit && <Button small variant="ghost" aria-label={`Remove ${t || 'this transaction'}`} onClick={() => set({ txns: form.txns.filter((_, j) => j !== i) })}><Trash2 size={14} aria-hidden="true" /></Button>}
+              </li>
+            ))}
+          </ul>
+          {edit && <Button className="mt-3" small variant="secondary" onClick={() => set({ txns: [...form.txns, ''] })}><Plus size={14} aria-hidden="true" />Add transaction</Button>}
+          <div className="mt-5 max-w-md">
+            <Field label="A column headed just “Tenure” is in" hint="Does not change the Disbursement Register: its “Loan Period” is always read in months. Tenures are kept in months; the IRR is the same either way.">
               <Select value={form.tenure_unit} disabled={!edit} onChange={(e) => set({ tenure_unit: e.target.value as TenureUnit })}>
-                <option value="years">Years (Aham's register)</option>
+                <option value="years">Years</option>
                 <option value="months">Months</option>
               </Select>
             </Field>

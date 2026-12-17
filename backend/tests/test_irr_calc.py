@@ -115,65 +115,96 @@ def _parse(rows, labels, products=None):
     return register.parse_register(rows, _cols(*labels), look)
 
 
-LABELS = ["LAN", "Tranche No", "Date of Disbursement", "Product", "Branch Code", "Disbursed Amount (Rs.)",
-          "Tenure (Months)", "ROI %", "Status"]
+# The Disbursement Register's headings, written as a file might (case, spaces and punctuation do not matter)
+LABELS = ["Loan Code", "Disbursement Sr No", "Disbursement/Reversal Date", "Scheme Group Name", "BRANCH NAME",
+          "Disbursement / Reversal Amount", "Loan Period", "Interest Rate", "TXN DESC"]
+TXN = "DISBURSEMENT TXN"
 
 
-def test_register_reads_synonyms_and_exact_row_errors():
+def test_register_reads_its_headings_and_exact_row_errors():
     rows = [
-        {"_row": 2, "lan": "hl001", "tranche no": 1.0, "date of disbursement": datetime(2026, 11, 5), "product": "home loan",
-         "branch code": "B1", "disbursed amount rs": "30,00,000", "tenure months": 240, "roi": "9.00%", "status": "Disbursed"},
-        {"_row": 7, "lan": "HL002", "tranche no": None, "date of disbursement": "31/02/2026", "product": "Home Loan",
-         "branch code": "B1", "disbursed amount rs": 100000, "tenure months": 240, "roi": 9, "status": None},
-        {"_row": 8, "lan": "", "tranche no": None, "date of disbursement": "05-11-2026", "product": "Personal Loan",
-         "branch code": "Nowhere", "disbursed amount rs": "abc", "tenure months": "20 years", "roi": 0.095, "status": None},
-        {"_row": 9, "lan": "HL001", "tranche no": "1", "date of disbursement": "05-11-2026", "product": "LAP",
-         "branch code": "branch one", "disbursed amount rs": -5, "tenure months": None, "roi": None, "status": None},
+        {"_row": 2, "loan code": "hl001", "disbursement sr no": 1.0, "disbursement reversal date": datetime(2026, 11, 5),
+         "scheme group name": "home loan", "branch name": "B1", "disbursement reversal amount": "30,00,000",
+         "loan period": 240, "interest rate": "9.00%", "txn desc": TXN},
+        {"_row": 7, "loan code": "HL002", "disbursement sr no": None, "disbursement reversal date": "31/02/2026",
+         "scheme group name": "Home Loan", "branch name": "B1", "disbursement reversal amount": 100000,
+         "loan period": 240, "interest rate": 9, "txn desc": TXN},
+        {"_row": 8, "loan code": "", "disbursement sr no": None, "disbursement reversal date": "2026-11-05",
+         "scheme group name": "Personal Loan", "branch name": "Nowhere", "disbursement reversal amount": "abc",
+         "loan period": "20 years", "interest rate": 0.095, "txn desc": "EFT DISBURSEMENT"},
+        {"_row": 9, "loan code": "HL001", "disbursement sr no": "1", "disbursement reversal date": "2026-11-05",
+         "scheme group name": "LAP", "branch name": "branch one", "disbursement reversal amount": -5,
+         "loan period": None, "interest rate": None, "txn desc": TXN},
     ]
     out = _parse(rows, LABELS)
     assert len(out.records) == 1
     r = out.records[0]
-    assert (r["loan_account"], r["disbursement_ref"], r["amount"], r["roi"], r["product_class"]) == (
-        "HL001", "1", D("3000000.00"), D("9.00"), "HL")
+    assert (r["loan_account"], r["disbursement_ref"], r["amount"], r["roi"], r["product_class"], r["tenure_months"]) == (
+        "HL001", "1", D("3000000.00"), D("9.00"), "HL", 240)  # Loan Period is months
     assert r["dedup_key"] == "R|HL001|1" and r["exception"] is None and r["excluded"] is False
+    assert r["status"] == TXN
     errs = {(e["row"], e["column"]): e for e in out.errors}
-    assert errs[(7, "Date of Disbursement")] == {
-        "row": 7, "column": "Date of Disbursement", "value": "31/02/2026",
+    assert errs[(7, "Disbursement/Reversal Date")] == {
+        "row": 7, "column": "Disbursement/Reversal Date", "value": "31/02/2026",
         "message": "Not a real date. Use DD-MM-YYYY, for example 05-11-2026"}
-    assert (8, "LAN") not in errs  # an empty loan account is allowed (Aham's register has such rows)
-    assert errs[(8, "Product")]["value"] == "Personal Loan"
-    assert "not in the product mapping" in errs[(8, "Product")]["message"]
-    assert errs[(8, "Branch Code")]["value"] == "Nowhere"
-    assert errs[(8, "Disbursed Amount (Rs.)")]["message"] == (
+    assert (8, "Loan Code") not in errs  # an empty loan code is allowed
+    assert errs[(8, "Scheme Group Name")]["value"] == "Personal Loan"
+    assert "not in the product mapping" in errs[(8, "Scheme Group Name")]["message"]
+    assert errs[(8, "BRANCH NAME")]["value"] == "Nowhere"
+    assert errs[(8, "Disbursement / Reversal Amount")]["message"] == (
         "Not a number. Enter the amount in rupees using digits only, for example 3000000")
-    assert errs[(8, "Tenure (Months)")]["value"] == "20 years"
-    assert errs[(8, "ROI %")]["message"].startswith("Looks like a fraction, not a percentage")
-    assert errs[(9, "Disbursed Amount (Rs.)")]["value"] == "-5"
-    assert errs[(9, "Disbursed Amount (Rs.)")]["message"].startswith("Must be more than 0")
+    assert errs[(8, "Loan Period")]["value"] == "20 years"
+    assert errs[(8, "Interest Rate")]["message"].startswith("Looks like a fraction, not a percentage")
+    assert errs[(9, "Disbursement / Reversal Amount")]["value"] == "-5"
+    assert errs[(9, "Disbursement / Reversal Amount")]["message"].startswith("Must be more than 0")
 
 
-def test_register_exceptions_exclusions_and_duplicates_in_the_file():
-    base = {"tranche no": None, "date of disbursement": "01-11-2026", "product": "LAP", "branch code": "B1",
-            "disbursed amount rs": 500000}
+def test_register_exceptions_reversals_skipped_rows_and_duplicates_in_the_file():
+    base = {"disbursement sr no": None, "disbursement reversal date": "2026-11-01", "scheme group name": "LAP",
+            "branch name": "B1", "disbursement reversal amount": 500000}
     rows = [
-        {"_row": 2, "lan": "L1", **base, "tenure months": None, "roi": 12, "status": None},
-        {"_row": 3, "lan": "L2", **base, "tenure months": 0, "roi": -1, "status": None},
-        {"_row": 4, "lan": "L3", **base, "tenure months": 60, "roi": 12, "status": "CANCELLED"},
-        {"_row": 5, "lan": "L4", **base, "tenure months": 60, "roi": 12, "status": "reversal"},
-        {"_row": 6, "lan": "L1", **base, "tenure months": 60, "roi": 12, "status": None},
+        {"_row": 2, "loan code": "L1", **base, "loan period": None, "interest rate": 12, "txn desc": TXN},
+        {"_row": 3, "loan code": "L2", **base, "loan period": 0, "interest rate": -1, "txn desc": TXN},
+        {"_row": 4, "loan code": "L3", **base, "loan period": 60, "interest rate": 12, "txn desc": "CANCELLED"},
+        {"_row": 5, "loan code": "L3", **base, "loan period": 60, "interest rate": 12, "txn desc": TXN},
+        {"_row": 6, "loan code": "L4", **base, "disbursement reversal amount": -400000, "loan period": None,
+         "interest rate": None, "txn desc": "Reversal of EFT"},  # its disbursement is not in the file
+        {"_row": 7, "loan code": "L1", **base, "loan period": 60, "interest rate": 12, "txn desc": TXN},
+        {"_row": 8, "loan code": "L1", "txn desc": "cgst"},  # not a disbursement: nothing else is read
+        {"_row": 9, "loan code": "L1", "txn desc": "CGST"},
+        {"_row": 10, "loan code": "L5", **base, "loan period": 60, "interest rate": 12, "txn desc": None},
     ]
     out = _parse(rows, LABELS)
     by = {r["loan_account"]: r for r in out.records}
     assert by["L1"]["exception"] == "Tenure missing" and by["L2"]["exception"] == "Tenure is 0; ROI is negative (-1)"
-    assert by["L3"]["excluded"] and by["L4"]["excluded"] and by["L3"]["exception"] is None
-    assert out.errors == [{"row": 6, "column": "LAN", "value": "L1", "message": (
-        "Same loan account, date and amount as row 2, and no disbursement reference. Keep one row, or add the "
-        "reference to tell the tranches apart")}]
+    assert by["L3"]["excluded"] and by["L3"]["exception"] is None and by["L3"]["status"] == "CANCELLED"
+    assert out.reversed_in_file == 1 and len(out.records) == 3
+    assert out.reversals == [{"row": 6, "column": "Loan Code", "account": "L4", "desc": "Reversal of EFT",
+                              "amount": D("400000.00")}]
+    assert register.unmatched_reversal(out.reversals[0])["message"].startswith(
+        "Reversal (Reversal of EFT): no disbursement of loan L4 with the amount 400000 was found")
+    assert out.skipped == {"cgst": ["cgst", 2]} and out.skipped_rows == 2
+    assert out.notes == ["2 rows are not counted as disbursements: cgst 2. Change this under IRR settings if Aham "
+                         "counts any of them."]
+    assert out.errors == [
+        {"row": 7, "column": "Loan Code", "value": "L1", "message": (
+            "Same loan account, date and amount as row 2, and no disbursement reference. Keep one row, or add the "
+            "reference to tell the tranches apart")},
+        {"row": 10, "column": "TXN DESC", "value": "", "message": (
+            "Empty. The transaction type is needed to know whether the row is a disbursement")}]
+    # counted transactions come from the settings
+    counted = IrrConfig(counted_txns=["DISBURSEMENT TXN", "CGST"]).counted_keys()
+    look = register.Lookups({"b1": ("B1", "R1")}, IrrConfig().class_by_key(), date(2026, 11, 9), counted=counted)
+    assert {e["row"] for e in register.parse_register(rows[5:8], _cols(*LABELS), look).errors} == {8, 9}  # read now
 
 
 def test_missing_columns_are_named():
-    cols = _cols("Loan No", "Date", "Product", "Amount", "Tenure")
-    assert register.missing_columns(cols) == ["Branch", "ROI %"]
+    cols = _cols("LOAN CODE", "Disbursement Sr. no.", "Disbursement / Reversal Date", "Scheme GROUP Name",
+                 "Disbursement / Reversal Amount", "Loan Period", "CURRENT Interest Rate", "Sanction Interest Rate",
+                 "Txn DESC")
+    assert register.missing_columns(cols) == ["Branch Name", "Interest Rate"]
+    old = _cols("Loan account number", "Disbursement date", "Product", "Branch", "Disbursed amount", "Tenure", "ROI %")
+    assert len(register.missing_columns(old)) == 9
 
 
 def test_exports_are_csv_with_bom_and_real_xlsx():

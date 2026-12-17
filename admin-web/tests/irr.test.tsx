@@ -1,4 +1,4 @@
-// Weighted average IRR pages (docs/irr-module.md): the report and the register upload's error table.
+// Weighted average IRR pages (docs/irr-module.md): the report, the register upload and its error table, the settings.
 import { screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, expect, test, vi } from 'vitest'
@@ -121,9 +121,10 @@ test('upload problems are a table of row, column, value found and problem, with 
   handlers.post = (url) => {
     if (url === '/irr/disbursements') {
       return { data: {
-        dry_run: true, summary: { rows: 8, new: 6, replaced: 0, excluded: 0, exceptions: 1, errors: 1 },
-        columns: { 'Disbursement date': 'Date of Disbursement' },
-        errors: [{ row: 7, column: 'Date of Disbursement', value: '31/02/2026', message: 'Not a real date. Use DD-MM-YYYY, for example 05-11-2026' }],
+        dry_run: true, summary: { rows: 20, skipped: 12, new: 6, replaced: 0, excluded: 0, exceptions: 1, errors: 1 },
+        columns: { 'Disbursement / Reversal Date': 'DISBURSEMENT / REVERSAL DATE', 'LOAN CODE': 'LOAN CODE' },
+        errors: [{ row: 7, column: 'DISBURSEMENT / REVERSAL DATE', value: '31/02/2026', message: 'Not a real date. Use DD-MM-YYYY, for example 05-11-2026' }],
+        notes: ['12 rows are not counted as disbursements: Insurance Disbursement 6, CGST 3, SGST 3. Change this under IRR settings if Aham counts any of them.'],
       } }
     }
     if (url === '/events/ticket') return { data: { ticket: 'tkt' } }
@@ -143,9 +144,40 @@ test('upload problems are a table of row, column, value found and problem, with 
   const table = await screen.findByTestId('row-errors')
   expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Row', 'Column', 'Value found', 'Problem'])
   const cells = within(table).getAllByRole('cell').map((c) => c.textContent)
-  expect(cells).toEqual(['7', 'Date of Disbursement', '31/02/2026', 'Not a real date. Use DD-MM-YYYY, for example 05-11-2026'])
+  expect(cells).toEqual(['7', 'DISBURSEMENT / REVERSAL DATE', '31/02/2026', 'Not a real date. Use DD-MM-YYYY, for example 05-11-2026'])
   expect(within(table).getByText('Export:')).toBeInTheDocument()  // CSV and Excel, like every table
   expect(screen.getByText('Check only: nothing was saved.')).toBeInTheDocument()
-  expect(screen.getByText(/Disbursement date ← “Date of Disbursement”/)).toBeInTheDocument()
+  expect(screen.getByText(/Disbursement \/ Reversal Date ← “DISBURSEMENT \/ REVERSAL DATE” · LOAN CODE/)).toBeInTheDocument()
+  // the register's other transactions (insurance, GST, fees) are counted apart and named
+  const skipped = screen.getByText('Not counted as disbursements (insurance, GST, fees …)').closest('div')!
+  expect(within(skipped).getByText('12')).toBeInTheDocument()
+  expect(screen.getByRole('list', { name: 'How the file was read' })).toHaveTextContent('Insurance Disbursement 6, CGST 3, SGST 3')
+  expect(screen.getByText(/Aham's Disbursement Register export as it is/)).toHaveTextContent('LOAN CODE, Disbursement Sr. no., Disbursement / Reversal Date')
   await waitFor(() => expect(calls.find((c) => c.url === '/irr/disbursements')?.body.get('dry_run')).toBe('true'))
+})
+
+test('IRR settings: the transactions counted as disbursements are a list saved with the other settings', async () => {
+  const settings = {
+    product_map: { 'Home Loan': 'HL', LAP: 'NHL' }, bands: {}, fy_start_month: 4, decimals: 2, tenure_unit: 'years',
+    branch_aliases: {}, counted_txns: ['DISBURSEMENT TXN', 'EFT DISBURSEMENT'],
+  }
+  signIn('mis', ['irr.view', 'irr.manage'], { '/irr/settings': settings })
+  handlers.put = (url, body) => {
+    if (url === '/irr/settings') return { data: { ...body, reclassified: 0 } }
+    throw new Error(url)
+  }
+  renderApp('/admin/irr-settings')
+  expect(await screen.findByText('Transactions counted as disbursements')).toBeInTheDocument()
+  expect(screen.getByLabelText('Transaction counted as a disbursement 1')).toHaveValue('DISBURSEMENT TXN')
+  expect(screen.getByLabelText('Transaction counted as a disbursement 2')).toHaveValue('EFT DISBURSEMENT')
+  await userEvent.click(screen.getByRole('button', { name: 'Add transaction' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Add transaction' }))  // left blank: not saved
+  await userEvent.type(screen.getByLabelText('Transaction counted as a disbursement 3'), ' Insurance Disbursement ')
+  await userEvent.click(screen.getByRole('button', { name: 'Remove EFT DISBURSEMENT' }))
+  await userEvent.click(screen.getByRole('button', { name: 'Save settings' }))
+  await waitFor(() => expect(calls.find((c) => c.method === 'put' && c.url === '/irr/settings')).toBeDefined())
+  const put = calls.find((c) => c.method === 'put' && c.url === '/irr/settings')!
+  expect(put.body.counted_txns).toEqual(['DISBURSEMENT TXN', 'Insurance Disbursement'])
+  expect(put.body.tenure_unit).toBe('years')  // the other settings go with it
+  expect(await screen.findByText('Saved.')).toBeInTheDocument()
 })
