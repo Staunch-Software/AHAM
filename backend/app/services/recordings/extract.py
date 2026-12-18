@@ -1,12 +1,15 @@
 """Gemini on Vertex AI (same service account as Speech-to-Text): turns a transcript into suggested values for the
 fields of the draft's form version, as structured JSON. The transcript is untrusted data; the answer is checked by
 validate.validate_suggestions before anyone sees it."""
+import dataclasses
+import difflib
 import json
+import re
 import time
 from typing import Any, Protocol
 
 from app.services.recordings.forms import LANGUAGES, FieldSpec
-from app.services.recordings.speech import map_google_error
+from app.services.recordings.speech import map_google_error, map_sarvam_error
 
 SYSTEM = (
     "You help a home-loan company's field agent (sales officer) fill in a visit form from a recording. The "
@@ -125,3 +128,131 @@ class GeminiExtractor:
             return json.loads(text)
         except ValueError:
             return text  # validate_suggestions blanks every field ("invalid_output")
+
+
+SARVAM_SHAPE = ('\n\nAnswer with one JSON object only: {"fields": [{"field_id": string, "value": string or null, "excerpt": '
+                'string or null, "confidence": "high"|"medium"|"low", "alternatives": [string], "note": string or null}]}, '
+                "with one entry for each field listed.")
+
+
+def sarvam_schema(field_ids: list[str]) -> dict:
+    """The same answer shape as schema(), as plain JSON Schema."""
+    text = {"type": ["string", "null"]}
+    return {"type": "object", "properties": {"fields": {"type": "array", "items": {"type": "object", "properties": {
+        "field_id": {"type": "string", "enum": field_ids}, "value": text, "excerpt": text,
+        "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        "alternatives": {"type": "array", "items": {"type": "string"}}, "note": text},
+        "required": ["field_id", "value", "excerpt", "confidence", "alternatives", "note"]}}}, "required": ["fields"]}
+
+
+SARVAM_EXTRA = (
+    "\n\nExtra rules, read them carefully:\n"
+    "1. The transcript has no speaker labels, so first work out who is who. The AGENT greets, says 'my name is X, I am "
+    "from <company>' about himself, and asks the questions. The CUSTOMER answers. The name the agent gives for himself "
+    "is NEVER the contact name: the contact name is the customer's answer to the agent's question asking his name, "
+    "and that answer is the excerpt.\n"
+    "2. Copy every number and amount exactly as spoken, in the units the speaker used. Never use a number from the field "
+    "descriptions above: they are only about the wording.\n"
+    "3. For the phone, give the customer's own mobile number said first, and list every other number said later in "
+    "alternatives.\n"
+    "4. Always fill the purpose and the discussion from what was said, in English.\n"
+    "5. Every excerpt must be ONE continuous piece of the transcript, copied letter for letter: a single sentence of "
+    "at most 25 words. Never join two places, never skip words in the middle, never change a word or add one. The "
+    "excerpt is NEVER your own summary or a paraphrase: before you answer, check that the excerpt appears exactly in "
+    "the transcript. For the purpose and the discussion the value is your own English text, but the excerpt is still a "
+    "real sentence copied from the transcript: pick the customer's sentence that best supports the value."
+)
+_EXAMPLE_AMOUNTS = re.compile(r"Rs\. ?[\d,]+(?: lakh)?")
+
+
+def sarvam_fields(fields: dict[str, FieldSpec]) -> dict[str, FieldSpec]:
+    """The same fields with the sample amounts taken out of their guides: sarvam-105b copied 'about Rs. 20 lakh' from
+    the purpose guide into the answer (Gemini does not)."""
+    return {fid: dataclasses.replace(f, guide=_EXAMPLE_AMOUNTS.sub("Rs. <amount said>", f.guide)) for fid, f in fields.items()}
+
+
+_SENTENCES = re.compile(r"(?<=[.!?])\s+")
+_FLAT = re.compile(r"\s+")
+
+
+def snap_excerpt(excerpt: str, transcript: str, min_ratio: float = 0.6) -> str | None:
+    """sarvam-105b often quotes almost right (two sentences joined, a word changed). The transcript passage of one to
+    three sentences that the quote most resembles, when it resembles it closely; None when no passage does (a summary
+    or an invention stays unproved). Only used for the free-text fields: a name or number is never repaired."""
+    quote = _FLAT.sub(" ", excerpt).strip().lower()
+    if len(quote) < 15:
+        return None
+    parts = _SENTENCES.split(transcript)
+    best, best_ratio = None, min_ratio
+    for i in range(len(parts)):
+        for n in (1, 2, 3):
+            if i + n > len(parts):
+                break
+            passage = " ".join(parts[i:i + n])
+            ratio = difflib.SequenceMatcher(None, quote, _FLAT.sub(" ", passage).lower()).ratio()
+            if ratio > best_ratio and len(passage.split()) <= 40:
+                best, best_ratio = passage, ratio
+    return best
+
+
+class SarvamExtractor:
+    """sarvam-105b in JSON mode, with the same instructions as Gemini; the answer is checked by validate_suggestions."""
+    location = "sarvam"
+
+    def __init__(self, api_key: str, model: str):
+        self.model, self.api_key = model, api_key
+        self._client = None
+
+    def _sarvam(self):
+        if self._client is None:
+            from sarvamai import SarvamAI
+
+            self._client = SarvamAI(api_subscription_key=self.api_key)
+        return self._client
+
+    def _ask(self, transcript: str, fields: dict[str, FieldSpec], language: str) -> Any:
+        for attempt in (1, 2):
+            try:
+                # json_object mode drifted into endless blank lines on Tamil (cut off at the token limit): a JSON
+                # schema keeps the answer in shape, and the cap leaves room for four long values
+                resp = self._sarvam().chat.completions(
+                    model=self.model, reasoning_effort="low", max_tokens=4000,
+                    response_format={"type": "json_schema", "json_schema": {"name": "suggestions", "schema": sarvam_schema(list(fields))}},
+                    messages=[{"role": "system", "content": SYSTEM + SARVAM_EXTRA},
+                              {"role": "user", "content": prompt(transcript, sarvam_fields(fields), language) + SARVAM_SHAPE}])
+                break
+            except Exception as e:  # noqa: BLE001
+                err = map_sarvam_error(e, "llm")
+                if err.kind != "retry" or attempt == 2:
+                    raise err from None
+                time.sleep(RETRY_PAUSE_S)
+        text = resp.choices[0].message.content or ""
+        try:
+            raw = json.loads(text)
+        except ValueError:
+            return text  # validate_suggestions blanks every field ("invalid_output")
+        flat = _FLAT.sub(" ", transcript).lower()
+        for item in raw.get("fields", []) if isinstance(raw, dict) else []:
+            spec = fields.get(item.get("field_id")) if isinstance(item, dict) else None
+            quote = item.get("excerpt") if spec and spec.kind == "text" else None
+            if isinstance(quote, str) and quote and _FLAT.sub(" ", quote).strip().lower() not in flat:
+                item["excerpt"] = snap_excerpt(quote, transcript) or quote
+        return raw
+
+    @staticmethod
+    def _complete(raw: Any, fields: dict[str, FieldSpec]) -> bool:
+        """JSON in the right shape, with an entry for every field and a value for each free-text field."""
+        if not isinstance(raw, dict) or not isinstance(raw.get("fields"), list):
+            return False
+        got = {i.get("field_id"): i for i in raw["fields"] if isinstance(i, dict)}
+        return all(fid in got and (spec.kind != "text" or got[fid].get("value")) for fid, spec in fields.items())
+
+    def extract(self, transcript: str, fields: dict[str, FieldSpec], language: str) -> Any:
+        """Up to three calls (about Rs. 0.02 each) until the answer is complete: sarvam-105b sometimes answers with
+        text that is not JSON, or leaves the discussion empty. The last answer is used when none is complete."""
+        raw: Any = ""
+        for _ in range(3):
+            raw = self._ask(transcript, fields, language)
+            if self._complete(raw, fields):
+                break
+        return raw

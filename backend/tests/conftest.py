@@ -16,6 +16,8 @@ os.environ["JWT_SECRET"] = "test-secret-at-least-32-bytes-long!!"
 os.environ["GEOCODER"] = "none"  # no network lookups in tests (geocoding is tested with fakes)
 os.environ["STORAGE_BACKEND"] = "local"  # tests never touch real cloud storage, whatever the developer's .env says
 os.environ["STORAGE_ROOT"] = str(Path(__file__).parent / ".storage")
+os.environ["VOICE_PROVIDER"] = "google"  # the Google path is what most voice tests cover, whatever the developer's .env says
+os.environ["SARVAM_API_KEY"] = ""
 PASSWORD = "password123"
 
 import asyncpg  # noqa: E402

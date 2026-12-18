@@ -32,6 +32,16 @@ def map_google_error(e: Exception, prefix: str) -> ProviderError:
     return ProviderError("retry", f"{prefix}_error")  # unknown: network trouble is the usual cause
 
 
+def map_sarvam_error(e: Exception, prefix: str) -> ProviderError:
+    """Sorts a Sarvam SDK error into retry, action or config by its HTTP status."""
+    status = getattr(e, "status_code", None)
+    if status in (401, 402, 403, 404):
+        return ProviderError("config", f"{prefix}_config")
+    if status in (400, 413, 422):
+        return ProviderError("action", f"{prefix}_rejected")
+    return ProviderError("retry", f"{prefix}_unavailable" if status in (408, 429) or (status or 0) >= 500 else f"{prefix}_error")
+
+
 class Transcriber(Protocol):
     location: str
     model: str
@@ -79,3 +89,34 @@ class GoogleTranscriber:
         meta = locations_metadata.LocationsMetadata.deserialize(loc.metadata.value)
         models = meta.languages.models  # locale -> ModelMetadata(model_features: model name -> features)
         return {lc: self.model in getattr(models.get(lc), "model_features", {}) for lc in locales}
+
+
+class SarvamTranscriber:
+    """Sarvam Saaras speech to text. Its synchronous endpoint takes at most 30 seconds of audio, so the pipeline cuts
+    the recording into pieces of `max_piece_s`. `translate` mode writes everything in English (what the field values
+    are picked from); `transcribe` keeps each language in its own script."""
+    location = "sarvam"
+    max_piece_s = 28
+    min_piece_s = 18
+
+    def __init__(self, api_key: str, model: str, mode: str = "translate"):
+        self.model, self.api_key, self.mode = model, api_key, mode
+        self._client = None
+
+    def _sarvam(self):
+        if self._client is None:
+            from sarvamai import SarvamAI
+
+            self._client = SarvamAI(api_subscription_key=self.api_key)
+        return self._client
+
+    def transcribe(self, pieces: list[bytes], language: str) -> str:
+        parts = []
+        for piece in pieces:
+            try:
+                resp = self._sarvam().speech_to_text.transcribe(
+                    file=("piece.wav", piece, "audio/wav"), model=self.model, mode=self.mode, language_code=language)
+            except Exception as e:  # noqa: BLE001 - every Sarvam error is sorted, never re-raised raw
+                raise map_sarvam_error(e, "speech") from None
+            parts.append((resp.transcript or "").strip())
+        return " ".join(p for p in parts if p)

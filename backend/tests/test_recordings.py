@@ -316,6 +316,45 @@ def test_live_processing_needs_full_config_in_an_allowed_region(tmp_path, monkey
     assert config_problem(Settings(**ok)) == "no_credentials"
 
 
+def test_sarvam_needs_only_a_key_and_ffmpeg_and_cuts_short_pieces(monkeypatch):
+    from app.services.recordings.pipeline import process_audio, sarvam_providers
+    from app.services.recordings.speech import SarvamTranscriber, map_sarvam_error
+
+    monkeypatch.setattr(audio, "ffmpeg_path", lambda: "ffmpeg")
+    assert config_problem(Settings(voice_provider="sarvam", sarvam_api_key="")) == "not_configured"
+    assert config_problem(Settings(voice_provider="sarvam", sarvam_api_key="k")) is None  # no project or region
+    assert config_problem(Settings(voice_provider="google", sarvam_api_key="k")) == "not_configured"  # default unchanged
+    providers = sarvam_providers(Settings(voice_provider="sarvam", sarvam_api_key="k"))
+    assert isinstance(providers.transcriber, SarvamTranscriber) and providers.transcriber.max_piece_s <= 30  # REST limit
+
+    class E(Exception):
+        def __init__(self, status):
+            self.status_code = status
+
+    assert map_sarvam_error(E(429), "speech").kind == "retry" and map_sarvam_error(E(503), "llm").kind == "retry"
+    assert map_sarvam_error(E(403), "speech").kind == "config" and map_sarvam_error(E(400), "speech").kind == "action"
+    assert map_sarvam_error(ConnectionError("x"), "speech").kind == "retry"
+
+
+def test_sarvam_quotes_are_snapped_to_the_real_sentence_but_a_summary_is_not():
+    from app.services.recordings.extract import SarvamExtractor, snap_excerpt
+    from app.services.recordings.forms import form_fields
+
+    tr = "Hello sir. I am building a house on my own plot. The estimate is about thirty-five lakh. Please come on Saturday."
+    # two sentences joined with a word changed: the closest real passage is used
+    assert snap_excerpt("I am building a house on my plot. The estimate is about 35 lakh", tr) == (
+        "I am building a house on my own plot. The estimate is about thirty-five lakh.")
+    # the model's own summary resembles nothing said: no proof
+    assert snap_excerpt("The customer wants funds for constructing a dwelling and will visit on a weekend", tr) is None
+    fields = form_fields("sankalp-entry-2")
+    full = {"fields": [{"field_id": f, "value": "x", "excerpt": "y"} for f in fields]}
+    assert SarvamExtractor._complete(full, fields)
+    assert not SarvamExtractor._complete("not json", fields)
+    assert not SarvamExtractor._complete({"fields": [{**full["fields"][0]}]}, fields)  # missing fields
+    assert not SarvamExtractor._complete({"fields": [{**i, "value": None} if i["field_id"] == "description" else i
+                                                     for i in full["fields"]]}, fields)  # empty discussion
+
+
 async def test_live_processing_waits_for_a_passed_region_check(tmp_path, monkeypatch):
     key = tmp_path / "sa.json"
     key.write_text("{}")

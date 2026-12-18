@@ -162,6 +162,28 @@ RECORDING_MAX_SECONDS=600
   folder is mounted read-only and is git-ignored.
 - Missing values switch live processing off. They never stop the server from starting.
 
+## Trying Sarvam instead of Google
+
+Set `VOICE_PROVIDER=sarvam` and `SARVAM_API_KEY=...` in `.env`, then rebuild the backend
+(`docker compose -p aham up -d --build backend`). Everything else is unchanged: the same prompt, the same validation,
+the same app. Speech is Saaras (`saaras:v3`) and the field values come from `sarvam-105b` (low reasoning, JSON schema).
+
+- **`SARVAM_SPEECH_MODE=translate` (default):** Saaras writes the recording in English and the values are picked from
+  that text, which is also what is stored as the transcript and used to prove each quoted excerpt. `transcribe` keeps
+  the original script, but `sarvam-105b` read Tamil text badly: the agent's name for the customer's, 20 lakh for 25,
+  four blank fields. In a test on one real Tamil call (5 runs), `translate` gave the right name, amount and a
+  flagged phone number every time, with the discussion filled 5 of 5.
+- **Sarvam-only prompt rules** (`SARVAM_EXTRA` in `extract.py`): who the agent is, copy amounts as spoken, one
+  continuous sentence as each excerpt (the model joined separate sentences, which failed the excerpt check), and the
+  sample amounts are removed from the field guides (it copied "Rs. 20 lakh").
+- JSON-object mode ran on into blank lines until the token limit (empty answer); a JSON schema does not.
+
+- Sarvam's synchronous speech endpoint takes at most 30 seconds, so recordings are cut into pieces of 28 seconds or
+  less (Google: 55).
+- There is **no region setting and no `recordings_check` for Sarvam**: live processing needs only the key and ffmpeg.
+  Where Sarvam processes the audio is a question for Sarvam; the consent notice must say who processes it.
+- Set `VOICE_PROVIDER=google` to go back. Models: `SARVAM_STT_MODEL`, `SARVAM_LLM_MODEL`.
+
 ## Google setup (you do this in the Google Cloud console)
 
 1. Use your project with billing on. Set a budget alert (Billing → Budgets & alerts).

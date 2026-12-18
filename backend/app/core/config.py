@@ -60,6 +60,15 @@ class Settings(BaseSettings):
     gemini_location: str = ""
     gemini_model: str = "gemini-3.5-flash"
     processing_allowed_locations: str = ""  # comma list, e.g. "asia-south1"
+    # Which providers read voice notes: "google" (above) or "sarvam" (Saaras speech to text + sarvam-105b, key in
+    # SARVAM_API_KEY). Sarvam has no region choice and no region check: use it to try it out (docs/voice-autofill.md).
+    voice_provider: str = "google"
+    sarvam_api_key: str = ""
+    sarvam_stt_model: str = "saaras:v3"
+    # "translate": Saaras writes the recording in English, and the field values are picked from that (sarvam-105b
+    # understood Tamil text poorly: the agent's name for the customer's, 20 lakh for 25); "transcribe": original script
+    sarvam_speech_mode: str = "translate"
+    sarvam_llm_model: str = "sarvam-105b"
     max_recording_bytes: int = 15 * 1024 * 1024  # must fit through the proxy (Caddy request_body 16MB); 10 min of audio is ~5 MB
     recording_max_seconds: int = 600
 

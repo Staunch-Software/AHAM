@@ -24,3 +24,5 @@ google-cloud-documentai==3.6.0
 google-cloud-speech==2.41.0
 google-genai==2.33.0
 google-cloud-texttospeech==2.38.0
+# voice recordings with VOICE_PROVIDER=sarvam: Saaras speech to text and sarvam-105b
+sarvamai==0.1.50
