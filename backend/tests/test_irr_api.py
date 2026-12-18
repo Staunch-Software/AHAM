@@ -248,12 +248,13 @@ async def test_detail_and_exports(client, loaded):
     x = await client.get(f"/api/v1/irr/report?as_of={DAY}&format=xlsx", headers=h)
     ws = load_workbook(io.BytesIO(x.content)).active
     header = [c.value for c in ws[1]]
-    assert header[:5] == ["Branch code", "Branch", "Region", "For the day (TD): Number of disbursements",
-                          "For the day (TD): Weighted average IRR (%)"]
+    assert header[:6] == ["Branch code", "Branch", "Region", "For the day (TD): Number of disbursements",
+                          "For the day (TD): Volume (₹ Lakhs)", "For the day (TD): Weighted average IRR (%)"]
     last = [c.value for c in ws[ws.max_row]]
-    assert last[1] == "Company total" and last[3:5] == [2, 13.03]
+    assert last[1] == "Company total" and last[3] == 2 and last[5] == 13.03 and last[4] > 0
     c = await client.get(f"/api/v1/irr/report/month-by-product?as_of={DAY}&level=company&format=csv", headers=h)
-    assert list(csv.reader(io.StringIO(c.content.decode("utf-8-sig"))))[1] == ["Company total", "3", "12.76", "2", "13.18"]
+    row = list(csv.reader(io.StringIO(c.content.decode("utf-8-sig"))))[1]
+    assert [row[0], row[1], row[3], row[4], row[6]] == ["Company total", "3", "12.76", "2", "13.18"] and float(row[2]) > 0 and float(row[5]) > 0
 
 
 async def test_exceptions_are_listed_corrected_with_audit_then_counted(client, loaded):

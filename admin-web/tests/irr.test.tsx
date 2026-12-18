@@ -40,7 +40,7 @@ test('the IRR report shows No. and IRR per period, a dash when there is nothing,
   const nav = await screen.findByRole('navigation', { name: 'Main' })
   expect(within(nav).getByRole('link', { name: 'IRR report' })).toHaveAttribute('href', '/manage/irr')
   const row = (await screen.findByRole('button', { name: 'Loans of Guntur' })).closest('tr')!
-  expect(within(row).getAllByText('–')).toHaveLength(3)  // no disbursements: no IRR, never 0%
+  expect(within(row).getAllByText('–')).toHaveLength(6)  // no disbursements: no IRR, never 0%
   expect(within(row).queryByText(/0\.00/)).toBeNull()
   const total = screen.getByRole('button', { name: 'Loans of Company total' }).closest('tr')!
   expect(within(total).getByText('12.76')).toBeInTheDocument()

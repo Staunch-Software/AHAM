@@ -30,6 +30,8 @@ export interface RowError { row: number; column: string; value: string; message:
 export const fmtIrr = (v: number | null | undefined, decimals = 2) => (v == null ? '–' : v.toFixed(decimals))
 /** "2026-11-05" -> "05-11-2026", the way the register writes dates. */
 export const fmtDay = (iso?: string | null) => (iso ? iso.slice(0, 10).split('-').reverse().join('-') : '–')
+/** Disbursed volume in ₹ Lakhs (1 Lakh = 1,00,000), the unit the IRR analytics tables use. */
+export const fmtLakhs = (n: number | null | undefined) => (n == null ? '–' : (n / 100000).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }))
 export const fmtNum = (n: number | null | undefined, max = 2) => (n == null ? '–' : n.toLocaleString('en-IN', { maximumFractionDigits: max }))
 
 /** "Export: CSV · Excel" for a table endpoint that accepts format=csv|xlsx. */

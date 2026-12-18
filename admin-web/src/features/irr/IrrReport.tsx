@@ -7,7 +7,7 @@ import { api, errorMessage } from '../../services/api'
 import { useAuth } from '../../services/auth'
 import { useBranches, useRegions } from '../../services/meta'
 import {
-  CLASS_LABELS, CLASSES, ClassRow, ExportButtons, fmtDay, fmtIrr, fmtNum, GroupedTable, Level, LEVELS, MonthReport, Period, PERIOD_LABELS,
+  CLASS_LABELS, CLASSES, ClassRow, ExportButtons, fmtDay, fmtIrr, fmtLakhs, fmtNum, GroupedTable, Level, LEVELS, MonthReport, Period, PERIOD_LABELS,
   PERIODS, PeriodReport, PeriodRow, ProductClass, ReportPeriod,
 } from './shared'
 
@@ -24,6 +24,7 @@ interface DetailItem { id: string; loan_account: string; disbursement_ref: strin
 interface Detail { as_of: string; from: string; to: string; decimals: number; total: number; items: DetailItem[]; totals: { records: number; amount: number; tenure: number; average_tenure: number | null; denominator: number; weighted_roi: number; irr: number | null } }
 
 const ACC = 'Number of disbursements'
+const VOL = 'Volume (₹ Lakhs)'
 const IRR = 'Weighted average IRR (%)'
 
 const lead = (level: Level) => (level === 'branch' ? ['Branch', 'Region'] : level === 'region' ? ['Region'] : ['Scope'])
@@ -44,10 +45,11 @@ function RowLabel({ r, level, total, onOpen }: { r: PeriodRow | ClassRow; level:
   )
 }
 
-function Cells({ cell, decimals, flagged }: { cell: { records: number; irr: number | null }; decimals: number; flagged: boolean }) {
+function Cells({ cell, decimals, flagged }: { cell: { records: number; irr: number | null; amount: number }; decimals: number; flagged: boolean }) {
   return (
     <>
       <Td className="tabular border-l border-slate-100 text-right">{cell.records}</Td>
+      <Td className="tabular text-right">{cell.records ? fmtLakhs(cell.amount) : fmtLakhs(null)}</Td>
       <Td className={cx('tabular text-right font-semibold', flagged ? 'text-amber-700' : 'text-slate-900')}>
         {flagged && <TriangleAlert size={13} className="mr-1 inline align-[-2px]" aria-label="Outside the expected range" />}
         {fmtIrr(cell.irr, decimals)}
@@ -290,7 +292,7 @@ export default function IrrReport() {
           : current.isLoading || !data ? <div className="space-y-2 p-5">{Array.from({ length: 5 }, (_, i) => <Skeleton key={i} className="h-10" />)}</div>
           : !data.rows.length ? <EmptyState icon={<Percent size={20} />} title="No branches in your scope." />
             : tab === 'periods' && pd ? (
-              <GroupedTable lead={lead(level)} groups={keys.map((p) => ({ label: label(p), cols: [ACC, IRR] }))}>
+              <GroupedTable lead={lead(level)} groups={keys.map((p) => ({ label: label(p), cols: [ACC, VOL, IRR] }))}>
                 {[...pd.rows, ...(level !== 'company' ? [pd.total] : [])].map((r, i) => {
                   const total = level !== 'company' && i === pd.rows.length
                   const target = total ? { ...filters, as_of: day } : scope(r)
@@ -299,13 +301,13 @@ export default function IrrReport() {
                   return (
                     <tr key={total ? 'total' : r.branch_id ?? r.region_id ?? r.label} className={cx('cursor-pointer', total && 'bg-slate-50/80')} onClick={o}>
                       <RowLabel r={r} level={level} total={total} onOpen={o} />
-                      {keys.map((p) => <Cells key={p} cell={r.periods[p] ?? { records: 0, irr: null }} decimals={pd.decimals} flagged={r.flags.includes(p)} />)}
+                      {keys.map((p) => <Cells key={p} cell={r.periods[p] ?? { records: 0, irr: null, amount: 0 }} decimals={pd.decimals} flagged={r.flags.includes(p)} />)}
                     </tr>
                   )
                 })}
               </GroupedTable>
             ) : md && (
-              <GroupedTable lead={lead(level)} groups={CLASSES.map((c) => ({ label: CLASS_LABELS[c], cols: [ACC, IRR] }))}>
+              <GroupedTable lead={lead(level)} groups={CLASSES.map((c) => ({ label: CLASS_LABELS[c], cols: [ACC, VOL, IRR] }))}>
                 {[...md.rows, ...(level !== 'company' ? [md.total] : [])].map((r, i) => {
                   const total = level !== 'company' && i === md.rows.length
                   const o = open(r.label, total ? { ...filters, as_of: day } : scope(r), 'MTD')

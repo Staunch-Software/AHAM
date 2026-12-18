@@ -232,14 +232,14 @@ async def report(as_of: date | None = None, product: Product = "HL", level: Leve
     if format:
         first = {"branch": ["Branch code", "Branch", "Region"], "region": ["Region"], "company": ["Scope"]}[level]
         header = first + [f"{labels_of[p]}: {h}" for p in names
-                          for h in ("Number of disbursements", "Weighted average IRR (%)")]
+                          for h in ("Number of disbursements", "Volume (₹ Lakhs)", "Weighted average IRR (%)")]
 
         def line(r: dict, total_row: bool = False) -> list:
             lead = {"branch": [r.get("code", ""), r["label"], r.get("region", "")], "region": [r["label"]],
                     "company": [r["label"]]}[level]
             if total_row and level == "branch":
                 lead = ["", r["label"], ""]
-            return lead + [x for p in names for x in (r["periods"][p]["records"], r["periods"][p]["irr"])]
+            return lead + [x for p in names for x in (r["periods"][p]["records"], round(r["periods"][p]["amount"] / 1e5, 2), r["periods"][p]["irr"])]
 
         body = [line(r) for r in rows] + ([line(tot, True)] if level != "company" else [])
         stem = f"{date_from}_to_{date_to}" if shown is None else str(day)
@@ -291,12 +291,12 @@ async def month_by_product(as_of: date | None = None, level: Level = "branch", r
     if format:
         first = {"branch": ["Branch code", "Branch", "Region"], "region": ["Region"], "company": ["Scope"]}[level]
         header = first + [f"{c}: {h}" for c in calc.CLASSES
-                          for h in ("Number of disbursements", "Weighted average IRR (%)")]
+                          for h in ("Number of disbursements", "Volume (₹ Lakhs)", "Weighted average IRR (%)")]
         body = []
         for r in rows + ([tot] if level != "company" else []):
             lead = {"branch": [r.get("code", ""), r["label"], r.get("region", "")], "region": [r["label"]],
                     "company": [r["label"]]}[level]
-            body.append(lead + [x for c in calc.CLASSES for x in (r["classes"][c]["records"], r["classes"][c]["irr"])])
+            body.append(lead + [x for c in calc.CLASSES for x in (r["classes"][c]["records"], round(r["classes"][c]["amount"] / 1e5, 2), r["classes"][c]["irr"])])
         return _file(format, f"irr_HL_NHL_MTD_{level}_{day}", header, body, f"HL NHL MTD {day}")
     return {
         "as_of": day, "level": level, "decimals": cfg.decimals, "period": {"from": bounds["MTD"][0], "to": day},
