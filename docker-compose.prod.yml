@@ -51,6 +51,14 @@ services:
       GEMINI_LOCATION: ${GEMINI_LOCATION:-}
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash}
       PROCESSING_ALLOWED_LOCATIONS: ${PROCESSING_ALLOWED_LOCATIONS:-}
+      # voice recordings with Sarvam instead of Google: VOICE_PROVIDER=sarvam + SARVAM_API_KEY (docs/voice-autofill.md)
+      VOICE_PROVIDER: ${VOICE_PROVIDER:-google}
+      SARVAM_API_KEY: ${SARVAM_API_KEY:-}
+      SARVAM_STT_MODEL: ${SARVAM_STT_MODEL:-saaras:v3}
+      SARVAM_SPEECH_MODE: ${SARVAM_SPEECH_MODE:-translate}
+      SARVAM_LLM_MODEL: ${SARVAM_LLM_MODEL:-sarvam-105b}
+      # km from the branch office to the meeting point: google (road km) | straight | none
+      DISTANCE_PROVIDER: ${DISTANCE_PROVIDER:-straight}
       # Shared service-account key file for Document AI, Speech-to-Text and Vertex AI/Gemini (one key, multiple roles)
       GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/gcp/gcp-sa.json
       CORS_ORIGINS: ${PUBLIC_ORIGIN:-}
