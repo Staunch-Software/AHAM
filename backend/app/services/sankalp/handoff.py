@@ -21,6 +21,7 @@ from app.models import (
     SelectionRun,
     User,
 )
+from app.services.checklist import require_complete
 from app.services.phone import clean_phone, is_valid_phone, split_contacts
 from app.services.sankalp import engine as E
 from app.services.sankalp import rules as R
@@ -61,6 +62,8 @@ async def answer_lead(s: AsyncSession, e: SankalpEntry, user: User, body: Branch
         raise HTTPException(403, {"code": "not_your_branch", "message": "Only the branch's BM (or the RBH where there is no BM) answers this lead"})
     if e.so_action not in R.BRANCH_LEAD_ACTIONS and e.cc_action != R.CC_FOLLOW_UP:
         raise HTTPException(409, {"code": "not_a_branch_lead", "message": "This entry has no open lead action for the branch"})
+    if body.code == "1":
+        await require_complete(s, e)
     cfg = await load_settings(s, e.company_id)
     today = await company_today(s, e.company_id)
     if body.answer_date and body.answer_date < today:
@@ -300,6 +303,9 @@ async def save_tracker(s: AsyncSession, e: SankalpEntry, user: User, body: Track
         if not c or c.company_id != e.company_id or c.role != "caller":
             raise HTTPException(422, "Pick a caller")
     tr = await s.get(FollowupTracker, e.id)
+    # marking it logged in by hand needs the whole checklist; a row already marked can still be edited
+    if body.outcome == "Logged in" and (tr is None or tr.outcome != "Logged in"):
+        await require_complete(s, e)
     if body.outcome == R.TRACKER_RETURN_GREEN:
         # the same as "Return to branch" on the Green channel page: the branch's R2/R3 is not accepted
         held = (await s.execute(select(BranchAnswer).where(BranchAnswer.entry_id == e.id,

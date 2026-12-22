@@ -11,9 +11,9 @@ import { jpegsToPdf } from '../../utils/pdf'
 const OTHERS = 'Others'
 const MAX_DOC_NAME = 100
 const CATEGORIES = [
-  { value: 'kyc', label: 'KYC Document', subTypes: ['Aadhaar Card', 'Voter ID', 'Driving License', 'Passport', OTHERS] },
-  { value: 'income', label: 'Income Proof', subTypes: ['Salary Slip (Last 3 Mo)', 'Bank Statement (6 Mo)', 'ITR / Form 16', 'Cash Flow / P&L', OTHERS] },
-  { value: 'property', label: 'Property Document', subTypes: ['Sale Deed / Agreement', 'Patta / Khata Certificate', 'Encumbrance Certificate (EC)', 'Approved Building Plan', 'Tax Receipt', OTHERS] },
+  { value: 'kyc', label: 'KYC Document', subTypes: ['Aadhaar Card', 'PAN Card', 'Voter ID', 'Driving License', 'Passport', OTHERS] },
+  { value: 'income', label: 'Income Proof', subTypes: ['Salary Slip (Last 3 Mo)', 'Salary Certificate', 'Bank Statement (1 Yr)', 'Bank Statement (6 Mo)', 'ITR / Form 16', 'Cash Flow / P&L', 'MSME Certificate', 'Business Bills', 'SOA', OTHERS] },
+  { value: 'property', label: 'Property Document', subTypes: ['Property Documents', 'Sale Deed / Agreement', 'Sale Agreement', 'Patta / Khata Certificate', 'Encumbrance Certificate (EC)', 'Approved Building Plan', 'Estimation', 'Tax Receipt', 'EB Bill', 'MODTD', OTHERS] },
   { value: 'application', label: 'Application Form', subTypes: ['Signed Application Form', 'Customer Photograph', OTHERS] },
   { value: 'other', label: 'Others', subTypes: [OTHERS] },
 ]
@@ -29,7 +29,11 @@ const COMPRESSIBLE = /^image\/(jpeg|png|webp|bmp)$/
 interface ScanPage { id: string; raw: string; processed: ProcessedImage }
 interface PickedFile { id: string; file: File }
 
+/** A checklist item's upload: the type and person are already known. */
+export interface AttachPreset { category: string; subType: string; applicant: 'applicant' | 'co_applicant' }
+
 interface Props {
+  preset?: AttachPreset
   entryId: string
   entryCode: string
   onClose: () => void
@@ -47,14 +51,17 @@ const loadImage = async (src: string) => {
 
 const safeName = (s: string) => s.replace(/[^A-Za-z0-9 ._-]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Document'
 
-export function DocumentAttachModal({ entryId, entryCode, onClose, onSuccess }: Props) {
+export function DocumentAttachModal({ entryId, entryCode, preset, onClose, onSuccess }: Props) {
   const qc = useQueryClient()
   const [tab, setTab] = useState<'upload' | 'camera'>('upload')
 
   // Form State
-  const [category, setCategory] = useState('kyc')
-  const [subType, setSubType] = useState('Aadhaar Card')
-  const [customSubType, setCustomSubType] = useState('')
+  // an item the company added has no listed type: it goes in as a typed name
+  const listed = !preset || CATEGORIES.find((c) => c.value === preset.category)?.subTypes.includes(preset.subType)
+  const [category, setCategory] = useState(preset?.category ?? 'kyc')
+  const [subType, setSubType] = useState(preset ? (listed ? preset.subType : OTHERS) : 'Aadhaar Card')
+  const [customSubType, setCustomSubType] = useState(preset && !listed ? preset.subType : '')
+  const [applicant, setApplicant] = useState<string>(preset?.applicant ?? 'applicant')
   const [notes, setNotes] = useState('')
 
   // Files chosen from the computer (each becomes its own document) and scanned pages (joined into one document)
@@ -174,6 +181,7 @@ export function DocumentAttachModal({ entryId, entryCode, onClose, onSuccess }: 
   const uploadOne = (blob: Blob, fileName: string) => {
     const fd = new FormData()
     fd.append('category', category)
+    fd.append('applicant', applicant)
     if (finalSubType) fd.append('sub_type', finalSubType)
     if (notes.trim()) fd.append('notes', notes.trim())
     fd.append('file', blob, fileName)
@@ -228,6 +236,7 @@ export function DocumentAttachModal({ entryId, entryCode, onClose, onSuccess }: 
       } finally {
         setProgress(null)
         qc.invalidateQueries({ queryKey: ['entry-documents', entryId] })
+        qc.invalidateQueries({ queryKey: ['checklist', entryId] })
         qc.invalidateQueries({ queryKey: ['entries'] })
         qc.invalidateQueries({ queryKey: ['branch-leads'] })
       }
@@ -401,6 +410,13 @@ export function DocumentAttachModal({ entryId, entryCode, onClose, onSuccess }: 
 
         {/* Right Column: Document Metadata */}
         <div className="space-y-3">
+          <Field label="Whose document">
+            <Select value={applicant} onChange={(e) => setApplicant(e.target.value)}>
+              <option value="applicant">Applicant</option>
+              <option value="co_applicant">Co-applicant</option>
+            </Select>
+          </Field>
+
           <Field label="Document Category">
             <Select
               value={category}

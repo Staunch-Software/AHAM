@@ -24,6 +24,7 @@ class EntryDocument(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     storage_key: Mapped[str] = mapped_column(String(500))
     notes: Mapped[str | None] = mapped_column(Text)
+    applicant: Mapped[str] = mapped_column(String(12), default="applicant", server_default="applicant")  # | co_applicant
     created_at: Mapped[datetime] = _ts(server_default=func.now())
 
     # Set by app.services.document_text, best-effort, after the file is stored. Null until OCR has run,

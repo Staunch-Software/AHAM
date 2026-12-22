@@ -3,9 +3,9 @@
 export const OTHERS = 'Others'
 export const MAX_DOC_NAME = 100
 export const DOC_CATEGORIES: { value: string; label: string; subTypes: string[] }[] = [
-  { value: 'kyc', label: 'KYC Document', subTypes: ['Aadhaar Card', 'Voter ID', 'Driving License', 'Passport', OTHERS] },
-  { value: 'income', label: 'Income Proof', subTypes: ['Salary Slip (Last 3 Mo)', 'Bank Statement (6 Mo)', 'ITR / Form 16', 'Cash Flow / P&L', OTHERS] },
-  { value: 'property', label: 'Property Document', subTypes: ['Sale Deed / Agreement', 'Patta / Khata Certificate', 'Encumbrance Certificate (EC)', 'Approved Building Plan', 'Tax Receipt', OTHERS] },
+  { value: 'kyc', label: 'KYC Document', subTypes: ['Aadhaar Card', 'PAN Card', 'Voter ID', 'Driving License', 'Passport', OTHERS] },
+  { value: 'income', label: 'Income Proof', subTypes: ['Salary Slip (Last 3 Mo)', 'Salary Certificate', 'Bank Statement (1 Yr)', 'Bank Statement (6 Mo)', 'ITR / Form 16', 'Cash Flow / P&L', 'MSME Certificate', 'Business Bills', 'SOA', OTHERS] },
+  { value: 'property', label: 'Property Document', subTypes: ['Property Documents', 'Sale Deed / Agreement', 'Sale Agreement', 'Patta / Khata Certificate', 'Encumbrance Certificate (EC)', 'Approved Building Plan', 'Estimation', 'Tax Receipt', 'EB Bill', 'MODTD', OTHERS] },
   { value: 'application', label: 'Application Form', subTypes: ['Signed Application Form', 'Customer Photograph', OTHERS] },
   { value: 'other', label: 'Others', subTypes: [OTHERS] },
 ]

@@ -142,6 +142,21 @@ async def tenant_b():
     return await make_company()
 
 
+async def complete_checklist(client, t: dict, entry_id: str, so: str = "so1") -> None:
+    """Everything the loan checklist asks for, as the SO would record it, so the loan can be marked logged in."""
+    h = await as_(client, t, so)
+    url = f"/api/v1/entries/{entry_id}/checklist"
+    body = {"loan_type": "Home purchase", "income": "Salaried", "imd_paid_on": "2026-10-01", "imd_receipt_no": "R-1"}
+    r = await client.put(url, headers=h, json=body)
+    assert r.status_code == 200, r.text
+    for x in r.json()["items"]:
+        if not x["done"] and not x["payment"]:
+            u = await client.post(f"/api/v1/entries/{entry_id}/documents/raw", headers=h, content=b"%PDF-1.4\n%%EOF\n",
+                                  params={"category": x["category"], "sub_type": x["types"][0],
+                                          "applicant": x["applicant"], "file_name": "a.pdf"})
+            assert u.status_code == 201, u.text
+
+
 def jpeg_bytes(color=(200, 30, 30), size=(64, 48)) -> bytes:
     import io
     from PIL import Image

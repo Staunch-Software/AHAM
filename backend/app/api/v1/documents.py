@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal, get_session
 from app.models.documents import EntryDocument
 from app.models.org import User
+from app.services.checklist import PEOPLE
 from app.services.document_text import extract
 from app.services.file_types import (
     ACCEPTED_TEXT, EXTENSIONS, INLINE, content_disposition, fit_name, sniff_document,
@@ -39,6 +40,7 @@ def _doc_dict(d: EntryDocument, uploader_name: str | None = None) -> dict:
         "mime_type": d.mime_type,
         "size_bytes": d.size_bytes,
         "notes": d.notes,
+        "applicant": d.applicant,
         "created_at": d.created_at.isoformat() if d.created_at else None,
         "uploaded_by": str(d.uploaded_by),
         "uploaded_by_name": uploader_name,
@@ -100,9 +102,12 @@ async def _create_document(
     category: str,
     sub_type: str | None,
     notes: str | None,
+    applicant: str = "applicant",
 ) -> EntryDocument:
     """Shared by both upload routes: validate the bytes, store them, and record the attachment."""
     clean_category, clean_sub_type, clean_notes = _check_meta(category, sub_type, notes)
+    if applicant not in PEOPLE:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Say whose document it is: applicant or co_applicant")
     if not content:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Uploaded file is empty")
     max_bytes = get_settings().max_upload_bytes
@@ -136,6 +141,7 @@ async def _create_document(
         size_bytes=len(content),
         storage_key=storage_key,
         notes=clean_notes,
+        applicant=applicant,
     )
     session.add(doc)
     await session.commit()
@@ -179,6 +185,7 @@ async def upload_document(
     category: str = Form("other"),
     sub_type: str | None = Form(None),
     notes: str | None = Form(None),
+    applicant: str = Form("applicant"),
     user: User = Depends(require_perm("documents.manage")),
     session: AsyncSession = Depends(get_session),
 ):
@@ -186,7 +193,7 @@ async def upload_document(
     e = await get_scoped_entry(session, user, entry_id)
     content = await file.read()
     doc = await _create_document(
-        session, user, e, content, file.filename or f"doc_{uuid.uuid4()}", category, sub_type, notes,
+        session, user, e, content, file.filename or f"doc_{uuid.uuid4()}", category, sub_type, notes, applicant,
     )
     return _doc_dict(doc, user.full_name)
 
@@ -199,6 +206,7 @@ async def upload_document_raw(
     sub_type: str | None = Query(None),
     notes: str | None = Query(None),
     file_name: str | None = Query(None),
+    applicant: str = Query("applicant"),
     user: User = Depends(require_perm("documents.manage")),
     session: AsyncSession = Depends(get_session),
 ):
@@ -206,7 +214,8 @@ async def upload_document_raw(
     (the mobile app's own upload style, which never sends multipart/form-data)."""
     e = await get_scoped_entry(session, user, entry_id)
     content = await request.body()
-    doc = await _create_document(session, user, e, content, file_name or f"doc_{uuid.uuid4()}", category, sub_type, notes)
+    doc = await _create_document(session, user, e, content, file_name or f"doc_{uuid.uuid4()}", category, sub_type, notes,
+                                 applicant)
     return _doc_dict(doc, user.full_name)
 
 

@@ -13,7 +13,7 @@ import re
 from contextlib import asynccontextmanager
 
 from app.api.deps import scope_guard
-from app.api.v1 import (auth, branch, calling, documents, entries, entry_documents, events, exports, imports, irr,
+from app.api.v1 import (auth, branch, calling, checklist, documents, entries, entry_documents, events, exports, imports, irr,
                         org, recordings, reference, reports, uploads)
 from app.core.config import get_settings
 from app.core.db import engine
@@ -133,5 +133,5 @@ async def ready():
 
 for r in (auth.router, org.router, reference.router, imports.router, uploads.router, entries.router, calling.router,
           branch.router, reports.router, events.router, irr.router, exports.router, documents.router,
-          entry_documents.router, recordings.router):
+          entry_documents.router, recordings.router, checklist.router):
     app.include_router(r, prefix="/api/v1", dependencies=[Depends(scope_guard)])

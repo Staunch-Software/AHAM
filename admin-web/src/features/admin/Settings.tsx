@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowDown, ArrowUp, CalendarX, Check, Plus, Save, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, CalendarX, Check, Pencil, Plus, Save, Trash2 } from 'lucide-react'
 import { ReactNode, useEffect, useState } from 'react'
-import { Button, Card, cx, ErrorBox, Input, Note, PageTitle, Select, Textarea, Toggle } from '../../components/ui'
+import { Button, Card, cx, Dialog, ErrorBox, Field, Input, Note, PageTitle, Select, Textarea, Toggle } from '../../components/ui'
 import { api, errorMessage } from '../../services/api'
 import { useAuth } from '../../services/auth'
 import { useRoles } from '../../services/meta'
@@ -141,6 +141,66 @@ function CpSubtypes() {
   )
 }
 
+interface CheckItem { key: string; label: string; applies: string; applies_label: string; per_applicant: boolean; payment: boolean; custom: boolean; enabled: boolean }
+interface CheckItems { items: CheckItem[]; applies: { key: string; label: string }[] }
+const BLANK_ITEM = { label: '', applies: 'all', per_applicant: false }
+
+/** The pop-up that adds an item, or edits the one given. */
+function ChecklistItemDialog({ item, applies, onClose, onSaved }: {
+  item: CheckItem | null; applies: CheckItems['applies']; onClose: () => void; onSaved: (r: { data: CheckItems }) => void
+}) {
+  const [v, setV] = useState(item ? { label: item.label, applies: item.applies, per_applicant: item.per_applicant } : BLANK_ITEM)
+  const save = useMutation({
+    mutationFn: () => item ? api.patch<CheckItems>(`/checklist-items/${item.key}`, v) : api.post<CheckItems>('/checklist-items', v),
+    onSuccess: (r) => { onSaved(r); onClose() },
+  })
+  return (
+    <Dialog title={item ? 'Edit checklist item' : 'Add checklist item'} onClose={onClose}>
+      <ErrorBox error={save.error ? errorMessage(save.error) : null} />
+      <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); if (v.label.trim()) save.mutate() }}>
+        <Field label="Item name">
+          <Input autoFocus placeholder="e.g. Ration card" maxLength={100} value={v.label} onChange={(e) => setV({ ...v, label: e.target.value })} />
+        </Field>
+        <Field label="Needed for">
+          <Select value={v.applies} onChange={(e) => setV({ ...v, applies: e.target.value })}>
+            {applies.map((a) => <option key={a.key} value={a.key}>{a.label}</option>)}
+          </Select>
+        </Field>
+        {!item?.payment && <Toggle label="Needed from each applicant" checked={v.per_applicant} onChange={(per_applicant) => setV({ ...v, per_applicant })} />}
+        <div className="flex justify-end gap-2 pt-1">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" disabled={!v.label.trim() || save.isPending}>{item ? 'Save changes' : 'Add item'}</Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
+function LoanChecklist() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['checklist-items'], queryFn: async () => (await api.get<CheckItems>('/checklist-items')).data })
+  const [editing, setEditing] = useState<CheckItem | 'new' | null>(null)
+  const done = (r: { data: CheckItems }) => { qc.setQueryData(['checklist-items'], r.data); qc.invalidateQueries({ queryKey: ['checklist'] }) }
+  const patch = useMutation({ mutationFn: (i: { key: string; enabled: boolean }) => api.patch<CheckItems>(`/checklist-items/${i.key}`, { enabled: i.enabled }), onSuccess: done })
+  return (
+    <Card title="Loan checklist" subtitle="What must be collected before a loan can be marked logged in. A disabled item is neither shown nor asked for."
+      actions={<Button small disabled={!data} onClick={() => setEditing('new')}><Plus size={14} aria-hidden="true" />Add item</Button>}>
+      <ErrorBox error={patch.error ? errorMessage(patch.error) : null} />
+      <ul className="divide-y divide-slate-100">
+        {data?.items.map((i) => (
+          <li key={i.key} className="flex flex-wrap items-center gap-2 py-2 text-sm">
+            <span className={cx('flex-1', !i.enabled && 'text-slate-400 line-through')}>{i.label}</span>
+            <span className="text-xs text-slate-500">{i.applies_label}{i.per_applicant && ' · each applicant'}{i.custom && ' · added by you'}</span>
+            <Button small variant="ghost" aria-label={`Edit ${i.label}`} onClick={() => setEditing(i)}><Pencil size={14} aria-hidden="true" /></Button>
+            <div className="ml-auto"><Toggle label={i.enabled ? 'Enabled' : 'Disabled'} checked={i.enabled} disabled={patch.isPending} onChange={(enabled) => patch.mutate({ key: i.key, enabled })} /></div>
+          </li>
+        ))}
+      </ul>
+      {editing && data && <ChecklistItemDialog item={editing === 'new' ? null : editing} applies={data.applies} onClose={() => setEditing(null)} onSaved={done} />}
+    </Card>
+  )
+}
+
 export default function Settings() {
   const { can } = useAuth()
   return (
@@ -149,6 +209,7 @@ export default function Settings() {
       {!can('settings.manage') && <Note>Only the system admin changes the Sankalp settings.</Note>}
       <div className="space-y-6">
         {can('settings.manage') && <SankalpSettings />}
+        {can('settings.manage') && <LoanChecklist />}
         <div className="grid gap-6 lg:grid-cols-2">
           {can('reference.import') && <Holidays />}
           {can('cp_subtypes.manage') && <CpSubtypes />}

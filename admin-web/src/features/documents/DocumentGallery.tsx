@@ -70,6 +70,7 @@ export function DocumentGallery({ entryId, entryCode, readOnly }: Props) {
     mutationFn: (docId: string) => api.delete(`/entries/${entryId}/documents/${docId}`),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ['entry-documents', entryId] })
+      qc.invalidateQueries({ queryKey: ['checklist', entryId] })
     },
   })
 

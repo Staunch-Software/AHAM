@@ -4,6 +4,7 @@ import { Button, Dialog, ErrorBox, Field, Input, Select, Textarea } from '../../
 import { api, errorMessage } from '../../services/api'
 import { useAuth } from '../../services/auth'
 import { useMeta } from '../../services/meta'
+import { useChecklist } from '../documents/ChecklistCard'
 import { DocumentAttachModal } from '../documents/DocumentAttachModal'
 
 /** 12.4: one code and one date per lead. A date more than 14 days out sends the lead to the call centre. */
@@ -17,6 +18,9 @@ export function AnswerDialog({ entryId, entryCode, onClose }: { entryId: string;
   const [note, setNote] = useState('')
   const [attachOpen, setAttachOpen] = useState(false)
   const chosen = meta?.branch_codes.find((c) => c.code === code)
+  // logging in waits for the whole loan checklist; the server refuses it too
+  const { data: check } = useChecklist(entryId, can('documents.view'))
+  const blocked = code === '1' && !!check && !check.complete
   const m = useMutation({
     mutationFn: () => api.post(`/branch/leads/${entryId}/answer`, { code, answer_date: chosen?.date_label ? date : null, note: note.trim() || null }),
     onSuccess: () => { ['branch-leads', 'entries', 'entry'].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); onClose() },
@@ -42,9 +46,11 @@ export function AnswerDialog({ entryId, entryCode, onClose }: { entryId: string;
         {chosen?.date_label && (
           <Field label={chosen.date_label}><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
         )}
-        {code === '1' && <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">The lead closes only when the login register shows the login.</p>}
+        {blocked && <p role="alert" className="rounded-lg border border-roof-200 bg-roof-50 px-3 py-2 text-sm text-roof-700">This loan cannot be marked logged in yet. Still to collect: {check.missing.join(', ')}.</p>}
+        {code === '1' && !blocked && <p className="rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800">The lead closes only when the login register shows the login.</p>}
         {(code === 'R2' || code === 'R3') && <p className="rounded-lg bg-gold-50 px-3 py-2 text-xs text-slate-700">For green-channel loans (small construction or purchase) head office checks this reject before it is accepted.</p>}
-        {code.startsWith('A') && canManageDocs && (
+        {code.startsWith('A') && !!check?.missing.length && <p className="text-xs text-slate-600">Missing on the checklist: {check.missing.join(', ')}.</p>}
+        {(code.startsWith('A') || blocked) && canManageDocs && (
           <div className="flex items-center justify-between rounded-lg bg-emerald-50 px-3 py-2 text-xs text-emerald-800 border border-emerald-200">
             <span>Customer documents or certificates ready to attach?</span>
             <Button variant="secondary" small onClick={() => setAttachOpen(true)}>
@@ -57,7 +63,7 @@ export function AnswerDialog({ entryId, entryCode, onClose }: { entryId: string;
       </div>
       <div className="mt-5 flex justify-end gap-2">
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button disabled={!code || (!!chosen?.date_label && !date) || m.isPending} onClick={() => m.mutate()}>Save answer</Button>
+        <Button disabled={!code || blocked || (!!chosen?.date_label && !date) || m.isPending} onClick={() => m.mutate()}>Save answer</Button>
       </div>
       {attachOpen && (
         <DocumentAttachModal

@@ -6,6 +6,7 @@ import pytest
 from app.services.periods import today_local, tz_of
 from app.services.sankalp import engine as E
 from app.services.sankalp import rules as R
+from tests.conftest import complete_checklist
 from tests.test_calling_flow import OK, Flow
 
 
@@ -192,6 +193,7 @@ async def test_25_1_and_25_2_tracker_outcomes_need_what_makes_them_work(client, 
     r = await client.put(url, headers=await f("master"), json={"outcome": R.TRACKER_RETURN_GREEN})
     assert r.status_code == 200, r.text
     assert (await f.get(e["id"]))["so_action"] == R.ACT_GREEN_LOGIN
+    await complete_checklist(client, tenant_a, e["id"])
     r = await client.put(url, headers=await f("master"), json={"outcome": "Logged in", "tcs_id": "TCS-77"})
     assert r.status_code == 200 and r.json()["lead_outcome"] == R.LOGGED_IN
 

@@ -4,7 +4,7 @@ from datetime import date
 import pytest
 
 from app.services.sankalp import rules as R
-from tests.conftest import as_, make_entry
+from tests.conftest import as_, make_entry, complete_checklist
 
 OK = {"name_check": "Same person", "visit": "Yes", "relationship": "No", "loan_need": "Home purchase",
       "documents": "Yes", "timeline": "1–3 months", "income": "Salaried"}
@@ -121,6 +121,9 @@ async def test_entry_to_login_end_to_end(client, tenant_a, clock):
     near = await client.post(url, headers=await f("bm1"), json={"code": "A1", "answer_date": "2026-10-30"})
     assert near.status_code == 201 and near.json()["so_action_date"] == "2026-10-30"
     assert (await client.post(url, headers=await f("bm1"), json={"code": "A1"})).status_code == 422  # date asked
+    refused = await client.post(url, headers=await f("bm1"), json={"code": "1"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "checklist_incomplete"
+    assert "PAN card" in refused.json()["detail"]["missing"]
     far = await client.post(url, headers=await f("bm1"), json={"code": "D", "answer_date": "2026-11-20"})
     assert far.json()["so_action"] is None and far.json()["cc_action"] == R.CC_FOLLOW_UP
     assert (await client.post(url, headers=await f("bm3"), json={"code": "B", "answer_date": "2026-10-30"})).status_code == 404
@@ -134,6 +137,8 @@ async def test_entry_to_login_end_to_end(client, tenant_a, clock):
     assert (d["lead_outcome"], d["tcs_id"], d["login_date"], d["rag"]) == (R.LOGGED_IN, "TCS0001", "2026-10-25", "NA")
     assert d["sankalp_success"] and d["so_action"] is None
     await f.call("master", e["id"], R.RNR, expect=409)  # a logged-in lead is not called again
+    check = (await client.get(f"/api/v1/entries/{e['id']}/checklist", headers=await f("bm1"))).json()
+    assert check["logged_in_incomplete"]  # the register's login is accepted, and flagged
 
     exp = await client.get("/api/v1/takeoff/export.csv?date_from=2026-10-01&date_to=2026-10-31", headers=await f("monitor"))
     head, *rows = exp.text.splitlines()
@@ -359,6 +364,9 @@ async def test_tracker_manual_login_override_and_callback(client, tenant_a, cloc
     assert (await client.put(url, headers=await f("caller1"), json={})).status_code == 403
     r = await client.put(url, headers=await f("master"), json={"rag_override": "AMBER", "notes": "Check again"})
     assert r.status_code == 200 and r.json()["rag"] == "AMBER"
+    refused = await client.put(url, headers=await f("master"), json={"tcs_id": "TCSMANUAL", "outcome": "Logged in"})
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "checklist_incomplete"
+    await complete_checklist(client, tenant_a, e["id"])
     r = await client.put(url, headers=await f("master"), json={"tcs_id": "TCSMANUAL", "outcome": "Logged in"})
     assert r.json()["lead_outcome"] == R.LOGGED_IN and r.json()["tcs_id"] == "TCSMANUAL"
     d = await f.get(e["id"])

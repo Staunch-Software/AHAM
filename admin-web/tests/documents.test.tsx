@@ -51,12 +51,12 @@ test('several PDFs are attached together, one document each, under the chosen ty
   }
 })
 
-test('Others in any group asks for the document name and stores it as the type; PAN card is gone', async () => {
+test('Others in any group asks for the document name and stores it as the type; PAN card is listed', async () => {
   handlers.post = (url) => ({ data: { id: 'd', url } })
   const onClose = renderModal()
 
   const types = () => Array.from((screen.getByLabelText('Document Type') as HTMLSelectElement).options).map((o) => o.value)
-  expect(types()).toEqual(['Aadhaar Card', 'Voter ID', 'Driving License', 'Passport', 'Others'])
+  expect(types()).toEqual(['Aadhaar Card', 'PAN Card', 'Voter ID', 'Driving License', 'Passport', 'Others'])
   fireEvent.change(screen.getByLabelText('Document Category'), { target: { value: 'other' } })
   expect(types()).toEqual(['Others'])
   pick([new File(['%PDF-1.4 r'], 'ration.pdf', { type: 'application/pdf' })])

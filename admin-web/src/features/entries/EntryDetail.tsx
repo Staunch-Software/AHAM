@@ -10,6 +10,7 @@ import { kmText } from '../../services/distance'
 import { accuracyLabel, fmtDevice, fmtServer, mapUrl, validCoords } from '../../services/format'
 import type { EntryDetail as Detail } from '../../types'
 import { AttachmentViewer } from '../../components/AttachmentViewer'
+import { ChecklistCard } from '../documents/ChecklistCard'
 import { DocumentGallery } from '../documents/DocumentGallery'
 import { AnswerDialog } from '../branch/AnswerDialog'
 import { CorrectNumberDialog, CorrectSoDialog, TrackerDialog } from './EntryDialogs'
@@ -159,6 +160,10 @@ export default function EntryDetail() {
           </Table>
         )}
       </Card>
+
+      <div className="mt-6 empty:hidden">
+        <ChecklistCard entryId={e.id} entryCode={e.entry_code} />
+      </div>
 
       <div className="mt-6">
         <DocumentGallery entryId={e.id} entryCode={e.entry_code} />

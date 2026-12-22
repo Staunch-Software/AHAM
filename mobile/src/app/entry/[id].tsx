@@ -2,6 +2,7 @@ import { Redirect, router, useFocusEffect, useLocalSearchParams } from 'expo-rou
 import { StatusBar } from 'expo-status-bar'
 import { useCallback, useEffect, useState } from 'react'
 import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native'
+import { type Applicant, ChecklistCard, type ChecklistLine } from '@/components/ChecklistCard'
 import { Banner, Button, Card, Chip, Field, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
 import { api, serverUrl } from '@/lib/api'
 import { CameraDenied } from '@/lib/photos'
@@ -59,6 +60,8 @@ export default function EntryScreen() {
   const [docCategory, setDocCategory] = useState(DOC_CATEGORIES[0]!.value)
   const [docType, setDocType] = useState(DOC_CATEGORIES[0]!.subTypes[0]!)
   const [docName, setDocName] = useState('') // the document's name when the type is Others
+  const [applicant, setApplicant] = useState<Applicant>('applicant')
+  const [checkReload, setCheckReload] = useState(0)
   const [scanPages, setScanPages] = useState<ScanPage[]>([])
   const [pickedFiles, setPickedFiles] = useState<PickedFile[]>([])
   const [docBusy, setDocBusy] = useState(false)
@@ -80,6 +83,18 @@ export default function EntryScreen() {
   const chooseCategory = (value: string) => {
     setDocCategory(value)
     setDocType(DOC_CATEGORIES.find((c) => c.value === value)?.subTypes[0] ?? '')
+  }
+
+  /** A checklist item's "Attach": its type and person, so only Scan or Upload is left. */
+  const attachItem = (line: ChecklistLine) => {
+    const type = line.types[0]!
+    const listed = DOC_CATEGORIES.find((c) => c.value === line.category)?.subTypes.includes(type)
+    setDocCategory(line.category!)
+    setDocType(listed ? type : OTHERS)
+    setDocName(listed ? '' : type) // an item the company added goes in under its own name
+    setApplicant(line.applicant)
+    setDocOk(`Now Scan or Upload the ${line.label} below`)
+    setDocError(null)
   }
 
   const docFail = (e: unknown, fallback: string) =>
@@ -127,7 +142,7 @@ export default function EntryScreen() {
     try { subType = docSubType(docType, docName) } catch (e) { setDocError((e as Error).message); return }
     setDocError(null)
     setDocBusy(true)
-    const meta = { category: docCat.value, sub_type: subType || undefined }
+    const meta = { category: docCat.value, sub_type: subType || undefined, applicant }
     const total = pendingCount
     let done = 0
     const failed: string[] = []
@@ -157,6 +172,7 @@ export default function EntryScreen() {
       if (failed.length) setDocError(failed.join('\n'))
       if (done) setDocOk(`${done} document${done > 1 ? 's' : ''} attached as ${subType || docCat.label}`)
       loadDocs()
+      setCheckReload((n) => n + 1)
     } finally {
       setDocProgress(null)
       setDocBusy(false)
@@ -381,6 +397,8 @@ export default function EntryScreen() {
         </Card>
       ) : null}
 
+      {serverId && <ChecklistCard entryId={serverId} reload={checkReload} onAttach={attachItem} />}
+
       {/* Attached Documents & Certificates: same feature the Branch Manager has on the web dashboard */}
       {serverId && (
         <Card style={{ gap: 10 }}>
@@ -401,6 +419,12 @@ export default function EntryScreen() {
               ))}
             </View>
           )}
+
+          <T tone="label">Whose document</T>
+          <Row style={{ gap: 8 }}>
+            <Chip label="Applicant" selected={applicant === 'applicant'} onPress={() => setApplicant('applicant')} />
+            <Chip label="Co-applicant" selected={applicant === 'co_applicant'} onPress={() => setApplicant('co_applicant')} />
+          </Row>
 
           <T tone="label">1. Document type</T>
           <Row style={{ flexWrap: 'wrap', gap: 8 }}>

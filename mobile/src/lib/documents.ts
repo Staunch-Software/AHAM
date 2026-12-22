@@ -47,7 +47,7 @@ export interface ScanPage { uri: string; width: number; height: number }
 /** A file chosen from the phone (PDF, photo, Word/Excel), ready to upload as its own document. */
 export interface PickedFile { uri: string; name: string; mime: string; size: number }
 
-export interface DocMeta { category: string; sub_type?: string; notes?: string }
+export interface DocMeta { category: string; sub_type?: string; notes?: string; applicant?: 'applicant' | 'co_applicant' }
 
 export const listDocuments = (entryId: string) => api<AttachedDoc[]>('GET', `/entries/${entryId}/documents`)
 
@@ -117,6 +117,7 @@ async function sendDocument(entryId: string, bytes: Uint8Array<ArrayBuffer>, fil
   const params = new URLSearchParams({ category: meta.category, file_name: fileName })
   if (meta.sub_type) params.set('sub_type', meta.sub_type)
   if (meta.notes) params.set('notes', meta.notes)
+  if (meta.applicant) params.set('applicant', meta.applicant)
   return api<AttachedDoc>('POST', `/entries/${entryId}/documents/raw?${params.toString()}`, {
     rawBody: bytes, headers: { 'Content-Type': mime }, timeoutMs: UPLOAD_TIMEOUT_MS,
   })

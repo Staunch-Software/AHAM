@@ -508,10 +508,25 @@ class Demo:
 
     async def answer(self, who, e, d, code, when, clock, note=None):
         body = {"code": code, **({"answer_date": str(when)} if when else {}), **({"note": note} if note else {})}
+        if code == "1":
+            await self.collect_checklist(e, d)
         await self.api.call("POST", who, f"/branch/leads/{e['id']}/answer", json=body)
         await stamp(clock)
         self.answered.add(e["id"])
         e["branch_code"], e["branch_date"] = code, when
+
+    async def collect_checklist(self, e: dict, d: date) -> None:
+        """A loan is marked logged in only with its checklist complete: the SO attaches every paper and the IMD."""
+        url = f"/entries/{e['id']}/checklist"
+        check = await self.api.call("GET", e["so"], url)
+        check = await self.api.call("PUT", e["so"], url, json={
+            "loan_type": check["loan_type"] or "Home purchase", "income": check["income"] or "Salaried",
+            "imd_paid_on": str(d), "imd_receipt_no": f"IMD-{e['id'][:8]}"})
+        for x in check["items"]:
+            if not x["done"] and not x["payment"]:
+                await self.api.call("POST", e["so"], f"/entries/{e['id']}/documents/raw", content=b"%PDF-1.4\n%%EOF\n",
+                                    params={"category": x["category"], "sub_type": x["types"][0],
+                                            "applicant": x["applicant"], "file_name": "demo.pdf"})
 
     # ---------------------------------------------------------- the MIS login register
     async def login_register(self, d: date, extra_rows: list[str]):
@@ -748,6 +763,7 @@ async def afternoon(demo: Demo, d: date):
         await api.call("POST", RTM, f"/entries/{H['Narasimha Rao']['id']}/correct-so", json={"so_user_id": str(SO['padma'].id)})
         await stamp(at(d, 15, 30))
     if d == FRI:
+        await demo.collect_checklist(H["Lakshmi Narayana"], d)
         await api.call("PUT", MASTER, f"/calls/entries/{H['Lakshmi Narayana']['id']}/tracker",
                        json={"owner": "done", "outcome": "Logged in", "tcs_id": "4851377",
                              "notes": "Logged in at Nellore; mobile in the register is the wife's"})

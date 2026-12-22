@@ -7,8 +7,8 @@ test('every group ends with Others', () => {
   for (const c of DOC_CATEGORIES) expect(c.subTypes[c.subTypes.length - 1]).toBe(OTHERS)
 })
 
-test('PAN card, loan agreement, cheque / NACH mandate and the certificates are gone', () => {
-  expect(types('kyc')).not.toContain('PAN Card')
+test('loan agreement, cheque / NACH mandate and the certificates are gone; PAN card is back for the checklist', () => {
+  expect(types('kyc')).toContain('PAN Card')
   expect(types('application')).toEqual(['Signed Application Form', 'Customer Photograph', OTHERS])
   expect(DOC_CATEGORIES.find((c) => c.value === 'other')).toEqual({ value: 'other', label: 'Others', subTypes: [OTHERS] })
   expect(DOC_CATEGORIES.map((c) => c.value)).toEqual(['kyc', 'income', 'property', 'application', 'other'])
