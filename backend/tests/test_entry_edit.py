@@ -2,7 +2,7 @@
 import pytest
 
 from app.services.sankalp import rules as R
-from tests.test_calling_flow import Flow, clock  # noqa: F401
+from tests.test_calling_flow import Flow, block_on, clock  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
 
@@ -123,6 +123,7 @@ async def test_not_called_and_existing_customer_entries_lock_at_the_daily_run(cl
     dup = await f.entry("so2", phone="9855555551", hhmm="09:30")  # same number later the same day: not called
     cust = await f.entry("so1", phone="9855555552", category="existing_customer", hhmm="11:00")
     assert (await f.get(cust["id"], who="so1"))["editable"] is True
+    await block_on(f)
     await f.run(clock.day)
     d = await f.get(dup["id"], who="so2")
     assert d["selection_status"] != R.ALLOCATE and d["editable"] is False

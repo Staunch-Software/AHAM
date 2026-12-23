@@ -5,7 +5,7 @@ import pytest
 
 from app.services.periods import today_local, tz_of
 from app.services.sankalp import rules as R
-from tests.test_calling_flow import OK, Flow
+from tests.test_calling_flow import OK, Flow, block_on
 
 
 @pytest.fixture
@@ -108,6 +108,7 @@ async def test_an_earlier_entry_that_was_never_selected_still_makes_a_repeat(cli
     await f.entry("so1", day="2026-10-15", category="existing_customer", phone="9300000041")
     e = await f.entry("so1", phone="9300000041")
     await f.callers(clock.day, {"b1": "caller1"})
+    await block_on(f)
     assert (await f.run(clock.day))["selection"] == {R.NC_REPEAT: 1}
     assert (await f.get(e["id"]))["selection_status"] == R.NC_REPEAT
 
@@ -275,11 +276,15 @@ async def test_spoken_to_means_fewer_than_30_days_ago(client, tenant_a, clock):
     day29 = await f.entry("so2", day="2026-11-18", phone="9300000101")
     clock.day = date(2026, 11, 19)  # 29 days later
     await f.callers(clock.day, {"b1": "caller1", "b2": "caller1"})
+    await block_on(f)
     await f.run(clock.day)
     assert (await f.get(day29["id"]))["selection_status"] == R.NC_SPOKEN
+    off = await client.patch("/api/v1/settings", headers=await f("admin"), json={"duplicate_mobile_block_enabled": False})
+    assert off.status_code == 200, off.text
     day30 = await f.entry("so2", day="2026-11-19", phone="9300000102")
     clock.day = date(2026, 11, 20)  # 30 days later: may be called again
     await f.callers(clock.day, {"b1": "caller1", "b2": "caller1"})
+    await block_on(f)
     await f.run(clock.day)
     assert (await f.get(day30["id"]))["selection_status"] == R.ALLOCATE
 

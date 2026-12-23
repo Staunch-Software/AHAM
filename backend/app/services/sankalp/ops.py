@@ -224,13 +224,18 @@ async def run_selection(s: AsyncSession, company_id: uuid.UUID, run_date: date, 
     counts: dict[str, int] = defaultdict(int)
     seen_fresh: set[str] = set()
     selected_now: list[SankalpEntry] = []
+    # With the duplicate mobile number block off, a repeated number is only marked as repeated (repeat_of_id): the
+    # entry is called like any other, so none of the same-number checks of 5.3 apply.
+    by_number = cfg.duplicate_mobile_block_enabled
     for e in fresh:
-        repeat = any(o.id != e.id and o.so_user_id == e.so_user_id and o.submitted_at_device < e.submitted_at_device
-                     and timedelta(0) <= e.entry_date - o.entry_date <= timedelta(days=win) for o in by_phone[e.phone])
-        last_spoken = spoken.get(e.phone)
+        repeat = by_number and any(
+            o.id != e.id and o.so_user_id == e.so_user_id and o.submitted_at_device < e.submitted_at_device
+            and timedelta(0) <= e.entry_date - o.entry_date <= timedelta(days=win) for o in by_phone[e.phone])
+        last_spoken = spoken.get(e.phone) if by_number else None
         decision = E.selection_decision(
             call_group=e.call_group, phone_valid=is_valid_phone(e.phone), repeat_by_same_so=repeat,
-            earlier_fresh_same_number=e.phone in seen_fresh, number_in_retry=e.phone in being_called,
+            earlier_fresh_same_number=by_number and e.phone in seen_fresh,
+            number_in_retry=by_number and e.phone in being_called,
             spoken_within_window=bool(last_spoken and last_spoken > run_date - timedelta(days=win)),
             ever_spoken=last_spoken is not None)
         seen_fresh.add(e.phone)

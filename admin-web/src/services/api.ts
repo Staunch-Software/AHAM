@@ -50,15 +50,33 @@ api.interceptors.request.use((cfg) => {
   return cfg
 })
 
+/** The server has ended the session (or there is none): the only reason to sign out. */
+export class SignedOutError extends Error {}
+
+async function renew(): Promise<void> {
+  for (;;) {
+    const refresh = tokens.refresh
+    if (!refresh) throw new SignedOutError('no refresh token')
+    try {
+      const { data } = await axios.post(`${API_BASE}/auth/refresh`, { refresh_token: refresh }, { timeout: 15_000 })
+      tokens.set(data.access_token, data.refresh_token)
+      return
+    } catch (e) {
+      // no answer, or a server error (restart, network): the session may well be fine, so it is kept
+      if ((e as AxiosError).response?.status !== 401) throw e
+      // a refresh token works once: if another tab has renewed it meanwhile, go again with the new one
+      const now = tokens.refresh
+      if (!now || now === refresh) throw new SignedOutError('session ended')
+    }
+  }
+}
+
 let refreshing: Promise<void> | null = null
 export function refreshSession(): Promise<void> {
   if (!refreshing) {
-    refreshing = (async () => {
-      const refresh = tokens.refresh
-      if (!refresh) throw new Error('no refresh token')
-      const { data } = await axios.post(`${API_BASE}/auth/refresh`, { refresh_token: refresh })
-      tokens.set(data.access_token, data.refresh_token)
-    })().finally(() => { refreshing = null })
+    // one tab at a time, so two tabs never send the same refresh token (not every browser context has locks)
+    const run = navigator.locks ? navigator.locks.request(refreshKey(), renew) : renew()
+    refreshing = Promise.resolve(run).finally(() => { refreshing = null })
   }
   return refreshing
 }
@@ -69,11 +87,13 @@ api.interceptors.response.use(undefined, async (err: AxiosError) => {
     cfg._retried = true
     try {
       await refreshSession()
-      return api(cfg)
-    } catch {
+    } catch (e) {
+      if (!(e instanceof SignedOutError)) return Promise.reject(e)
       tokens.clear()
       window.dispatchEvent(new Event('fs:logout'))
+      return Promise.reject(err)
     }
+    return api(cfg)
   }
   return Promise.reject(err)
 })

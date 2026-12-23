@@ -105,3 +105,18 @@ async def test_editing_to_a_blocked_number_is_refused(client, tenant_a):
     edit = {"category": "lead", "person_name": "Ravi", "phone": PHONE, "description": "Corrected"}
     r = await client.patch(f"/api/v1/entries/{mine['id']}", headers=so1, json=edit)
     assert r.status_code == 409 and r.json()["detail"]["code"] == "duplicate_mobile", r.text
+
+
+async def test_a_number_with_a_tcs_id_is_refused_even_with_the_block_off(client, tenant_a):
+    so1 = await as_(client, tenant_a, "so1")
+    first = await make_entry(client, so1, **at("2026-10-01"))
+    csv = f"TCS ID,Customer contact,Login date,Product,Final status\nTCS0001,{PHONE},05-10-2026,Home Loan,Logged in\n"
+    r = await client.post("/api/v1/imports/login-register", headers=await as_(client, tenant_a, "mis"),
+                          files={"file": ("register.csv", csv.encode(), "text/csv")})
+    assert r.status_code == 200, r.text
+    r = await client.get("/api/v1/entries/check-phone", headers=so1, params={"phone": PHONE})
+    found = r.json()["duplicate"]
+    assert found["blocked"] and found["available_on"] is None
+    assert "TCS ID TCS0001" in found["message"] and first["entry_code"] in found["message"]
+    r = await client.post("/api/v1/entries", json=entry_body(**at("2026-10-07")), headers=so1)
+    assert r.status_code == 409 and r.json()["detail"]["code"] == "duplicate_mobile", r.text

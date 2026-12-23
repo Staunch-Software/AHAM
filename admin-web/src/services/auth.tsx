@@ -1,6 +1,6 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useState } from 'react'
 import type { Me, PortalKey } from '../types'
-import { api, getActivePortal, refreshSession, setPortal, tokens } from './api'
+import { api, getActivePortal, refreshSession, setPortal, SignedOutError, tokens } from './api'
 
 interface AuthState {
   portal: PortalKey
@@ -46,17 +46,21 @@ export function AuthProvider({ portal: initialPortal, children }: { portal?: Por
     setPortal(p)
     let alive = true
     ;(async () => {
-      try {
-        if (tokens.refresh) {
+      // A server that is restarting or out of reach is tried again; the saved session is dropped only when the server
+      // says it has ended. After the last try the sign-in page shows, and a reload picks the session up again.
+      for (let attempt = 0; alive && tokens.refresh; attempt++) {
+        try {
           await refreshSession()
           if (alive) await loadMe()
+          break
+        } catch (e) {
+          if (e instanceof SignedOutError) tokens.clear()
+          else if (attempt < 3) { await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt)); continue }
+          if (alive) setMe(null)
+          break
         }
-      } catch {
-        tokens.clear()
-        if (alive) setMe(null)
-      } finally {
-        if (alive) setLoading(false)
       }
+      if (alive) setLoading(false)
     })()
     const onLogout = () => {
       setMe(null)

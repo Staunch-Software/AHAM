@@ -111,7 +111,7 @@ function DuplicateMobile() {
         )}
         <Note>{on
           ? 'Counted from the latest accepted entry of the number, for every Sales Officer. A blocked Sales Officer can ask you to accept it (Repeat number requests).'
-          : 'Every entry is saved, including numbers that are already leads. A repeat shows the earlier entry and its status on the entry page.'}</Note>
+          : 'Every entry is saved, including numbers that are already leads. A repeat is only marked as a repeated number and is called like any other entry. A number that already has a TCS ID is always refused.'}</Note>
       </div>
     </Card>
   )

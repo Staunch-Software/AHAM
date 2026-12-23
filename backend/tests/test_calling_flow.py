@@ -165,6 +165,13 @@ async def test_entry_to_login_end_to_end(client, tenant_a, clock):
     assert other["conversion"]["regions"] == []  # scoped: Branch Three's BM does not see Region One
 
 
+async def block_on(f):
+    """The same-number call rules apply only with the duplicate mobile number block on (set after the entries are
+    made, or it would refuse the repeats)."""
+    r = await f.c.patch("/api/v1/settings", headers=await f("admin"), json={"duplicate_mobile_block_enabled": True})
+    assert r.status_code == 200, r.text
+
+
 async def test_selection_rules_in_order(client, tenant_a, clock):
     f = Flow(client, tenant_a)
     p1, p2 = "9100000001", "9100000002"
@@ -177,6 +184,7 @@ async def test_selection_rules_in_order(client, tenant_a, clock):
     same_day = await f.entry("so1", "2026-10-21", phone="9100000005")  # made on the run date
     existing = await f.entry("so1", "2026-10-20", phone="9100000006", category="existing_customer")
     await f.callers(clock.day, {"b1": "caller1", "b2": "caller1", "b3": "caller2"})
+    await block_on(f)
     run = await f.run(clock.day)
     assert run["selection"] == {R.ALLOCATE: 3, R.NC_REPEAT: 1, R.NC_DUPLICATE: 1}
     sel = {k: (await f.get(v["id"]))["selection_status"] for k, v in
@@ -190,18 +198,40 @@ async def test_selection_rules_in_order(client, tenant_a, clock):
     await f.call("caller1", l1["id"], R.CONNECTED, OK)
     await f.call("caller1", l3["id"], R.RNR)
     clock.day = date(2026, 10, 22)
+    off = await client.patch("/api/v1/settings", headers=await f("admin"), json={"duplicate_mobile_block_enabled": False})
+    assert off.status_code == 200, off.text
     spoken = await f.entry("so2", "2026-10-21", phone=p1)
     known = await f.entry("so2", "2026-10-21", "11:00", phone=p1, category="contact_point",
                           cp_subtype_id=(await client.get("/api/v1/cp-subtypes/active", headers=await f("so2"))).json()[0]["id"])
     busy = await f.entry("so1", "2026-10-21", phone=p2)
+    await block_on(f)
     run = await f.run(clock.day)
     assert (await f.get(spoken["id"]))["selection_status"] == R.NC_SPOKEN
     assert (await f.get(known["id"]))["selection_status"] == R.NC_DUPLICATE  # same-day fresh duplicate comes first
     assert (await f.get(busy["id"]))["selection_status"] == R.NC_BEING_CALLED
     clock.day = date(2026, 10, 23)
+    await client.patch("/api/v1/settings", headers=await f("admin"), json={"duplicate_mobile_block_enabled": False})
     known2 = await f.entry("so3", "2026-10-22", phone=p1, category="dsa_connector")
+    await block_on(f)
     await f.run(clock.day)
     assert (await f.get(known2["id"]))["selection_status"] == R.NC_KNOWN  # DSA/CP: number ever spoken to
+
+
+async def test_with_the_block_off_a_repeated_number_is_marked_and_called(client, tenant_a, clock):
+    f = Flow(client, tenant_a)
+    first = await f.entry("so1", "2026-10-20", "09:00", phone="9100000009")
+    same_so = await f.entry("so1", "2026-10-20", "10:00", phone="9100000009")
+    other_so = await f.entry("so2", "2026-10-20", "11:00", phone="9100000009")
+    await f.callers(clock.day, {"b1": "caller1", "b2": "caller1"})
+    assert (await f.run(clock.day))["selection"] == {R.ALLOCATE: 3}
+    await f.call("caller1", first["id"], R.CONNECTED, OK)
+    clock.day = date(2026, 10, 22)
+    later = await f.entry("so3", "2026-10-21", phone="9100000009")  # already spoken to
+    await f.callers(clock.day, {"b3": "caller2"})
+    await f.run(clock.day)
+    assert (await f.get(later["id"]))["selection_status"] == R.ALLOCATE
+    for e in (same_so, other_so, later):
+        assert (await f.get(e["id"]))["repeat_of"]
 
 
 async def test_unanswered_limit_and_dsa_cp_rules(client, tenant_a, clock):
