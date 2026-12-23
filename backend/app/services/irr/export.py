@@ -101,7 +101,6 @@ def build_complete_irr_workbook(
     fill_region = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
     fill_total = PatternFill(start_color="FEF9C3", end_color="FEF9C3", fill_type="solid")
     fill_card = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
-    fill_accent = PatternFill(start_color="EFF6FF", end_color="EFF6FF", fill_type="solid")
 
     font_banner = Font(name="Calibri", size=14, bold=True, color="1E1B4B")
     font_subbanner = Font(name="Calibri", size=11, color="64748B")

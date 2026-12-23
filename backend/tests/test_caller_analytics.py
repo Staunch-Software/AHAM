@@ -1,8 +1,6 @@
 """Tests for the Call Master Caller Analytics endpoint."""
-from datetime import date
 import pytest
 from app.services.sankalp import rules as R
-from tests.conftest import as_
 from tests.test_calling_flow import Flow, OK, clock  # noqa: F401
 
 

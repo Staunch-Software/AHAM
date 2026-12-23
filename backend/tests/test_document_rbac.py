@@ -1,7 +1,6 @@
 """Tests for Document role permissions and access controls."""
 import io
 import pytest
-from tests.conftest import as_
 from tests.test_calling_flow import Flow, clock  # noqa: F401
 
 

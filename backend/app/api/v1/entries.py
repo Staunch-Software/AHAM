@@ -20,7 +20,6 @@ from app.models import (
     CpSubtype,
     EntryEvent,
     Holiday,
-    LeadCard,
     OutboxEvent,
     Photo,
     Recording,

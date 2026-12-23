@@ -2,12 +2,11 @@ import asyncio
 from datetime import datetime, timezone
 import logging
 import uuid
-from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import current_user_any, require_perm
+from app.api.deps import require_perm
 from app.api.v1.entries import get_scoped_entry
 from app.core.config import get_settings
 from app.core.db import SessionLocal, get_session

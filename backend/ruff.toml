@@ -1,0 +1,3 @@
+# pytest fixtures imported from another test module are then "redefined" by the parameter that uses them
+[lint.per-file-ignores]
+"tests/*" = ["F811"]

@@ -317,7 +317,7 @@ def test_live_processing_needs_full_config_in_an_allowed_region(tmp_path, monkey
 
 
 def test_sarvam_needs_only_a_key_and_ffmpeg_and_cuts_short_pieces(monkeypatch):
-    from app.services.recordings.pipeline import process_audio, sarvam_providers
+    from app.services.recordings.pipeline import sarvam_providers
     from app.services.recordings.speech import SarvamTranscriber, map_sarvam_error
 
     monkeypatch.setattr(audio, "ffmpeg_path", lambda: "ffmpeg")
