@@ -21,7 +21,9 @@ jobs:
       - run: pip install -r requirements.txt pip-audit ruff
       - run: ruff check app tests --select F,E9
       - run: pytest -q # creates and migrates its own fieldsync_test database
-      - run: pip-audit -r requirements.txt
+      # CVE-2026-137940: pillow ImageMath divide/modulo can crash; no fixed release listed, and ImageMath is not used here.
+      # Remove this when pip-audit shows a fix version.
+      - run: pip-audit -r requirements.txt --ignore-vuln CVE-2026-137940
 
   web:
     runs-on: ubuntu-latest
