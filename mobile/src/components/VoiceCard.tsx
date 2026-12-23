@@ -1,17 +1,20 @@
-import { useAudioPlayer, useAudioPlayerStatus, useAudioRecorder, useAudioRecorderState } from 'expo-audio'
+import { useAudioPlayer, useAudioPlayerStatus, useAudioRecorder } from 'expo-audio'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Alert, AppState, Linking, Modal, Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native'
+import { ReadyCard } from '@/components/ReadyCard'
 import { Banner, Button, Card, Chip, Icon, type IconName, Pill, Row, T } from '@/components/ui'
 import { kvGet, kvSet, type LocalRecording, recordingsOfDraft } from '@/lib/db'
 import {
   deleteRecording, discardTemp, ensureMic, ERROR_TEXT, keepRecording, LANGUAGES, type LevelSample, levelOf, MAX_RECORDING_MS,
-  MIC_OFF_TEXT, micCheck, MicDenied, recordConsent, RECORDING_OPTIONS, type RecordingPolicy, releaseMic, STATE_TEXT,
+  MIC_OFF_TEXT, micCheck, MicDenied, newVoiceWatch, noteRecording, recordConsent, RECORDING_OPTIONS, type RecordingPolicy, releaseMic, STATE_TEXT,
+  forgetRecording, qualityOf, type VoiceProblem, VOICE_DB, watchVoice,
 } from '@/lib/recordings'
 import {
   canApply, type DraftValues, editProblem, type Edits, type FieldId, heardFor, MAX_LENGTH, othersFor, parseSuggestions,
   pretty, REASON_TEXT, type Review, type Suggestion, type SummaryRow, summary, voiceHint,
 } from '@/lib/suggestions'
+import { alarm, startTicking } from '@/lib/recordingGuard'
 import { retryRecording, runSync, useSyncStatus } from '@/lib/sync'
 import { C, F } from '@/lib/theme'
 
@@ -29,6 +32,21 @@ const PILL: Record<string, { color: string; bg: string; icon: IconName }> = {
   needs_action: { color: C.roof700, bg: C.roof50, icon: 'microphone-off' },
   unavailable: { color: C.muted, bg: '#F1F5F9', icon: 'cloud-off-outline' },
   refused: { color: C.roof700, bg: C.roof50, icon: 'close-circle-outline' },
+}
+const PROBLEM_TEXT: Record<Exclude<VoiceProblem, null>, string> = {
+  muted: 'The mic hears nothing. End the call, or turn on Microphone access. Recording goes on by itself.',
+  no_voice: 'No voice heard. Take the phone out of the pocket or bag and keep it close to the speaker.',
+}
+const LIVE: Record<'ok' | 'bad' | 'quiet' | 'listening', { text: string; icon: IconName; color: string; bg: string }> = {
+  ok: { text: 'Voice OK', icon: 'check-circle', color: C.green700, bg: C.green50 },
+  bad: { text: 'NO VOICE', icon: 'alert-octagon', color: C.roof700, bg: C.roof50 },
+  quiet: { text: 'Too quiet', icon: 'volume-low', color: C.amber700, bg: C.amber50 },
+  listening: { text: 'Listening…', icon: 'ear-hearing', color: C.navy700, bg: C.white },
+}
+const QUALITY: Record<'good' | 'low' | 'none', { text: string; tone: 'ok' | 'warn' | 'error'; icon: IconName }> = {
+  good: { text: 'Voice quality: Good', tone: 'ok', icon: 'check-circle-outline' },
+  low: { text: 'Voice quality: Low. Record again while the customer is still here.', tone: 'warn', icon: 'volume-low' },
+  none: { text: 'No voice in this recording. Record again now.', tone: 'error', icon: 'microphone-off' },
 }
 const MODE_TEXT: Record<VoiceMode, string> = { conversation: 'Customer conversation', dictation: 'My dictation' }
 const IN_FLIGHT = ['saved', 'uploading', 'transcribing']
@@ -85,8 +103,15 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
   const meta = useRef<{ draftId: string; mode: VoiceMode; language: string; consentId: string | null } | null>(null)
   const [notice, setNotice] = useState<{ text: string; interrupted: boolean } | null>(null)
   const finishRef = useRef<(why: 'stopped' | 'limit' | 'interrupted' | 'mic_off') => void>(() => {})
-  const recorder = useAudioRecorder(RECORDING_OPTIONS, (s) => { if (s.hasError) finishRef.current('interrupted') })
-  const rs = useAudioRecorderState(recorder, 250)
+  const recorder = useAudioRecorder(RECORDING_OPTIONS, (s) => {
+    if (s.hasError) finishRef.current('interrupted')
+    else if (s.isFinished) finishRef.current('stopped') // Stop in the "Recording audio" notification
+  })
+  // the timer and level bar, updated by the recording's own tick (it keeps coming with the screen off)
+  const [rs, setRs] = useState<{ durationMillis: number; metering?: number; heard?: boolean }>({ durationMillis: 0 })
+  const watch = useRef(newVoiceWatch())
+  const [problem, setProblem] = useState<VoiceProblem>(null)
+  const heardShare = useRef({ voiced: 0, total: 0 })
   // the mic check of the first seconds: nothing heard at all stops the recording; very quiet only warns
   const levels = useRef<LevelSample[]>([])
   const micDone = useRef(false)
@@ -98,6 +123,7 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
     if (phaseRef.current !== 'recording' || !m) return
     go('saving')
     setQuiet(false)
+    setProblem(null)
     let durationMs = 0
     try { durationMs = recorder.getStatus().durationMillis } catch { /* read below */ }
     if (!durationMs) durationMs = Date.now() - startedAt.current
@@ -105,6 +131,8 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
     await releaseMic()
     if (why === 'mic_off') {
       discardTemp(recorder.uri)
+      await forgetRecording().catch(() => {})
+      alarm(true)
       go('idle')
       Alert.alert('Microphone is off or muted', MIC_OFF_TEXT, [
         { text: 'Open settings', onPress: () => { Linking.openSettings().catch(() => {}) } },
@@ -116,12 +144,16 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
     try {
       const uri = recorder.uri
       if (!uri) throw new Error('no file')
-      await keepRecording(uri, { ownerId, ...m, durationMs: Math.min(durationMs, MAX_RECORDING_MS) })
-      if (why === 'interrupted') setNotice({ text: 'Recording stopped when you left the screen. What was recorded is saved.', interrupted: true })
+      await keepRecording(uri, { ownerId, ...m, durationMs: Math.min(durationMs, MAX_RECORDING_MS),
+        quality: qualityOf(heardShare.current.voiced, heardShare.current.total) })
+      await forgetRecording().catch(() => {})
+      if (why !== 'stopped') alarm(true)
+      if (why === 'interrupted') setNotice({ text: 'Recording stopped. What was recorded is saved.', interrupted: true })
       if (why === 'limit') setNotice({ text: `Recording stopped at the ${MAX_RECORDING_MS / 60000}-minute limit and was saved.`, interrupted: false })
       await load()
       runSync(ownerId).catch(() => {})
     } catch {
+      alarm(true)
       Alert.alert('Recording', 'The recording could not be saved. You can record again or fill the form by hand.')
     } finally { go('idle') }
   }
@@ -138,12 +170,21 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
       levels.current = []
       micDone.current = skipMicCheck.current
       setQuiet(false)
+      setProblem(null)
+      watch.current = newVoiceWatch()
+      heardShare.current = { voiced: 0, total: 0 }
+      setRs({ durationMillis: 0 })
+      // noted before the first sound, so a recording cut off later can still be saved
+      if (recorder.uri) await noteRecording({ uri: recorder.uri, ownerId, ...meta.current })
       recorder.record()
       startedAt.current = Date.now()
+      // the draft now has content: if the app is closed, it is offered again with this recording
+      setVoice({ ...voice, mode })
       go('recording')
     } catch (e) {
       go('idle')
       await releaseMic()
+      await forgetRecording().catch(() => {})
       if (e instanceof MicDenied) {
         Alert.alert('Microphone', e.message, [
           { text: 'Open settings', onPress: () => { Linking.openSettings().catch(() => {}) } },
@@ -156,22 +197,35 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
   const startRef = useRef(start)
   useEffect(() => { startRef.current = start })
 
-  // every level sample (250 ms) until the mic is known to work
-  useEffect(() => {
-    if (phase !== 'recording' || micDone.current || typeof rs.metering !== 'number') return
-    levels.current.push({ at: Date.now() - startedAt.current, db: rs.metering })
-    const state = micCheck(levels.current)
-    if (state === 'ok') { micDone.current = true; setQuiet(false) }
-    else if (state === 'off') { micDone.current = true; finishRef.current('mic_off') }
-    else setQuiet(state === 'quiet')
-  }, [phase, rs.metering, rs.durationMillis])
+  // every 250 ms while recording, screen on or off: the mic check of the first seconds, then the watch for the voice
+  // going missing, and the 10-minute limit
+  const tick = () => {
+    if (phaseRef.current !== 'recording') return
+    let status: { durationMillis: number; metering?: number }
+    try { status = recorder.getStatus() } catch { return }
+    setRs({ durationMillis: status.durationMillis, metering: status.metering, heard: watch.current.lastVoiceAt > 0 })
+    if (status.durationMillis >= MAX_RECORDING_MS) { finishRef.current('limit'); return }
+    if (typeof status.metering !== 'number') return
+    const sample = { at: Date.now() - startedAt.current, db: status.metering }
+    if (!micDone.current) {
+      levels.current.push(sample)
+      const state = micCheck(levels.current)
+      if (state === 'ok') { micDone.current = true; setQuiet(false) }
+      else if (state === 'off') { micDone.current = true; finishRef.current('mic_off'); return }
+      else setQuiet(state === 'quiet')
+    }
+    heardShare.current.total++
+    if (sample.db > VOICE_DB) heardShare.current.voiced++
+    const next = watchVoice(watch.current, sample)
+    watch.current = next.watch
+    setProblem(next.watch.problem)
+    if (next.alarm) alarm(next.watch.problem === 'muted')
+  }
+  const tickRef = useRef(tick)
+  useEffect(() => { tickRef.current = tick })
+  useEffect(() => (phase === 'recording' ? startTicking(() => tickRef.current()) : undefined), [phase])
 
-  // stop at the limit, and when the app leaves the screen (a call, another app, the screen turning off)
-  useEffect(() => { if (phase === 'recording' && rs.durationMillis >= MAX_RECORDING_MS) finishRef.current('limit') }, [phase, rs.durationMillis])
-  useEffect(() => {
-    const sub = AppState.addEventListener('change', (s) => { if (s !== 'active' && phaseRef.current === 'recording') finishRef.current('interrupted') })
-    return () => sub.remove()
-  }, [])
+  // leaving New entry for another tab still stops it (the form there starts afresh); the screen turning off does not
   useFocusEffect(useCallback(() => () => { if (phaseRef.current === 'recording') finishRef.current('interrupted') }, []))
 
   // ------------------------------------------------------------------ playback
@@ -245,6 +299,7 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
   if (!modes.length && !current) return null
 
   const recording = phase === 'recording'
+  const live = problem ? 'bad' : quiet ? 'quiet' : rs.heard ? 'ok' : 'listening'
   const declined = voice.consent === 'declined'
   const needsConsent = mode === 'conversation' && voice.consent !== 'agreed'
   const canRecord = !!mode && !current && !declined && phase === 'idle'
@@ -293,6 +348,7 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
       )}
       {declined && !current && <Button title="Ask the customer again" variant="ghost" onPress={() => setAsking(true)} />}
 
+      {canRecord && <ReadyCard compact />}
       {canRecord && needsConsent && (
         <Button title="Ask the customer first" icon="account-voice" variant="secondary" onPress={() => setAsking(true)} />
       )}
@@ -302,6 +358,10 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
       {phase === 'starting' && <Button title="Starting…" busy onPress={() => {}} />}
       {recording && (
         <View style={st.recBox}>
+          <View style={[st.live, { backgroundColor: LIVE[live].bg }]} accessibilityLiveRegion="polite" testID="voice-live">
+            <Icon name={LIVE[live].icon} size={30} color={LIVE[live].color} />
+            <T style={[st.liveText, { color: LIVE[live].color }]}>{LIVE[live].text}</T>
+          </View>
           <Row style={{ gap: 8 }}>
             <View style={st.dot} />
             <T style={st.timer}>{mmss(rs.durationMillis)}</T>
@@ -310,7 +370,9 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
           <View style={st.meter} accessibilityLabel="Microphone level">
             <View style={[st.meterFill, { width: `${Math.round(levelOf(rs.metering) * 100)}%` }]} />
           </View>
-          {quiet && <T tone="small" style={st.quiet}>Very quiet. Check the mic isn&apos;t covered, and speak closer to the phone.</T>}
+          {problem && <Banner tone="error" icon="alert-circle-outline">{PROBLEM_TEXT[problem]}</Banner>}
+          {!problem && <T tone="small">You can lock the screen: recording goes on, and the phone beeps if the voice is lost.</T>}
+          {quiet && !problem && <T tone="small" style={st.quiet}>Very quiet. Check the mic isn&apos;t covered, and speak closer to the phone.</T>}
           <Button title="Stop" icon="stop" variant="danger" onPress={() => finishRef.current('stopped')} testID="voice-stop" />
         </View>
       )}
@@ -332,6 +394,9 @@ export function VoiceCard({ ownerId, draftId, values, review, voice, policy, set
             <Pill text={STATE_TEXT[current.state] ?? current.state} icon={pill.icon} color={pill.color} bg={pill.bg} />
             <T tone="small">{mmss(current.duration_ms)} · {langLabel(current.language)}</T>
           </Row>
+          {current.quality && (
+            <Banner tone={QUALITY[current.quality].tone} icon={QUALITY[current.quality].icon}>{QUALITY[current.quality].text}</Banner>
+          )}
           {current.state === 'saved' && <T tone="small">Saved on this phone. It uploads by itself when you are online.</T>}
           {current.state === 'transcribing' && <T tone="small">You can go on filling the form or submit. There is no need to wait.</T>}
           {current.error_code && ERROR_TEXT[current.error_code] && <T tone="small" style={st.err}>{ERROR_TEXT[current.error_code]}</T>}
@@ -528,8 +593,10 @@ const st = StyleSheet.create({
   recBox: { gap: 10, padding: 12, borderRadius: 14, backgroundColor: C.navy50 },
   dot: { width: 12, height: 12, borderRadius: 6, backgroundColor: C.roof500 },
   timer: { fontFamily: F.bold, fontSize: 22, color: C.navy900 },
-  meter: { height: 6, borderRadius: 3, backgroundColor: C.navy200, overflow: 'hidden' },
-  meterFill: { height: 6, borderRadius: 3, backgroundColor: C.green700 },
+  live: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10, padding: 14, borderRadius: 12 },
+  liveText: { fontFamily: F.bold, fontSize: 24 },
+  meter: { height: 14, borderRadius: 7, backgroundColor: C.navy200, overflow: 'hidden' },
+  meterFill: { height: 14, borderRadius: 3, backgroundColor: C.green700 },
   quiet: { color: C.amber700 },
   small: { minHeight: 40, paddingHorizontal: 12, flexGrow: 1 },
   err: { color: C.roof700 },

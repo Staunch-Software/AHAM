@@ -17,10 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import require_any_perm, require_perm
 from app.core.db import get_session
-from app.api.v1.entries import EntryLocation, add_entry, converted_lead
+from app.api.v1.entries import EntryLocation, add_entry
 from app.models import Attendance, Branch, Cluster, Company, CpSubtype, EntryEvent, ImportBatch, Region, SankalpEntry, User
 from app.security.passwords import hash_password, temporary_password, unusable_password_hash
 from app.security.rbac import ROLES, has_perm, portal_of
+from app.services import duplicates
 from app.services.periods import tz_of
 from app.services.phone import clean_phone, is_valid_phone
 from app.services.reference import audit
@@ -403,7 +404,7 @@ async def import_entries(
     s: AsyncSession = Depends(get_session),
 ):
     """Entries in bulk, for meetings the SOs could not enter on the phone. Each row passes the same checks as an
-    entry made on the phone (Sales Officer on the roster, category, mobile number, not already a converted lead);
+    entry made on the phone (Sales Officer on the roster, category, mobile number, and the duplicate mobile number setting);
     its Entry ID and dates come from the date and time met. No GPS. A row already uploaded is not added again, so
     the same file can be uploaded twice safely. The entries then go through the daily selection like any other."""
     filename, rows = await _read_upload(file)
@@ -415,6 +416,7 @@ async def import_entries(
     cid = user.company_id
     company = await s.get(Company, cid)
     tz = tz_of(company.timezone)
+    cfg = await load_settings(s, cid)
     now = datetime.now(timezone.utc)
     people = {u.employee_code.upper(): u for u in (await s.execute(select(User).where(User.company_id == cid))).scalars().all()}
     categories = {norm_header(k): k for k in R.CATEGORIES} | {norm_header(v): k for k, v in R.CATEGORIES.items()} | {
@@ -505,9 +507,17 @@ async def import_entries(
                                                           SankalpEntry.idempotency_key == idem))).first():
             already += 1  # uploaded before: not added twice
             continue
-        if lead := await converted_lead(s, cid, phone):
-            errors.append(row_error(n, col["phone"], raw_phone, lead["message"], emp_code=code))
+        found = await duplicates.check(s, cfg, cid, phone, met_day)
+        if found and found["blocked"]:
+            errors.append(row_error(n, col["phone"], raw_phone, found["message"], emp_code=code))
             continue
+        if cfg.duplicate_mobile_block_enabled:  # and against the earlier rows of this file
+            clash = next((r for r in ready if r["phone"] == phone and met_day < duplicates.available_on(
+                r["met"].date(), cfg.duplicate_mobile_block_period, cfg.duplicate_mobile_block_unit)), None)
+            if clash:
+                errors.append(row_error(n, col["phone"], raw_phone, f"The same mobile number as row {clash['row']}, within "
+                                        "the period set for entering it again", emp_code=code))
+                continue
         ready.append({"so": so, "category": category, "subtype": subtype, "name": name, "phone": phone, "raw": raw_phone,
                       "purpose": purpose, "description": description, "keka": keka, "met": met, "idem": idem, "row": n})
     summary = {"rows": len(rows), "new_entries": len(ready), "already_uploaded": already, "errors": len({e["row"] for e in errors})}

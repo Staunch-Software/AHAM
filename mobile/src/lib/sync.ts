@@ -61,7 +61,7 @@ const recTransport: RecTransport = {
     const x = r as LocalRecording
     return api('POST', '/recordings/initiate', { body: {
       recording_id: x.id, draft_id: x.draft_id, mode: x.mode, language: x.language, form_version: x.form_version,
-      consent_id: x.consent_id, mime_type: x.mime, size_bytes: x.size, sha256: x.sha256, duration_ms: x.duration_ms } })
+      consent_id: x.consent_id, mime_type: x.mime, size_bytes: x.size, sha256: x.sha256, duration_ms: x.duration_ms, voice_quality: x.quality } })
   }),
   put: (r, offset) => wrap(async () => {
     const x = r as LocalRecording

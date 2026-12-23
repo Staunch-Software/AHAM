@@ -82,6 +82,16 @@ export default function EntryDetail() {
         </div>
       </div>
 
+      {e.repeat_of && (
+        <div className="mb-6 rounded-xl border border-gold-300/70 bg-gold-50 px-4 py-3 text-sm" data-testid="repeat-of">
+          <span className="text-xs font-semibold uppercase tracking-wider text-gold-700">This mobile number already exists</span>
+          <p className="text-brand-900">
+            Entry {can('entries.read') ? <Link className="font-mono font-semibold underline" to={path(`entries/${e.repeat_of.id}`)}>{e.repeat_of.entry_code}</Link> : e.repeat_of.entry_code}
+            {' '}by {e.repeat_of.so_name} on {e.repeat_of.entry_date} · Status: {e.repeat_of.status}
+          </p>
+        </div>
+      )}
+
       {(e.so_action || e.cc_action) && (
         <div className="mb-6 grid gap-3 sm:grid-cols-2">
           {e.so_action && <div className="rounded-xl border border-brand-200 bg-brand-50 px-4 py-3 text-sm"><span className="text-xs font-semibold uppercase tracking-wider text-brand-600">SO / branch action</span><p className="font-semibold text-brand-900">{e.so_action}{e.so_action_date && ` · ${e.so_action_date}`}</p>{e.so_action_until && <p className="text-xs text-slate-500">Open until {e.so_action_until}</p>}</div>}

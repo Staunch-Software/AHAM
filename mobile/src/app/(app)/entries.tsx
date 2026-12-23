@@ -1,10 +1,11 @@
 import { router, useFocusEffect } from 'expo-router'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { FlatList, Pressable, RefreshControl, ScrollView, StyleSheet, TextInput, View } from 'react-native'
 import { Header } from '@/components/Header'
 import { Button, Chip, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
 import { api } from '@/lib/api'
 import { type LocalEntry, listEntries } from '@/lib/db'
+import { applyAccepted, type Refused, REFUSED_PILL } from '@/lib/refused'
 import { useCached } from '@/lib/remote'
 import { type ServerRow, STATE_PILL, statusText } from '@/lib/entryView'
 import { categoryLabel } from '@/lib/rules'
@@ -30,12 +31,19 @@ export default function Entries() {
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>('all')
   const [search, setSearch] = useState('')
   const server = useCached<{ items: ServerRow[]; total?: number }>(me ? `server_entries:${me.id}` : null, `/entries?page_size=${PAGE}`)
+  // entries refused for their mobile number, with the reason and what the admin decided
+  const refused = useCached<{ items: Refused[] }>(me ? `refused_entries:${me.id}` : null, '/entries/refused')
+  const refusedByKey = useMemo(() => new Map((refused.data?.items ?? []).map((r) => [r.idempotency_key, r])), [refused.data])
   // Older entries load on request, a page at a time: nothing is cut off silently (section 15).
   const [older, setOlder] = useState<ServerRow[]>([])
   const [localLimit, setLocalLimit] = useState(PAGE)
   const [loadingMore, setLoadingMore] = useState(false)
   const load = useCallback(() => { if (me) listEntries(me.id, localLimit).then(setLocal).catch(() => {}) }, [me, localLimit])
   useFocusEffect(load)
+  useEffect(() => {
+    applyAccepted(refused.data?.items ?? [], new Map(local.map((l) => [l.idempotency_key, l.local_id])))
+      .then((changed) => { if (changed) load() }).catch(() => {})
+  }, [refused.data, local, load])
   const serverRows = useMemo(() => [...(server.data?.items ?? []), ...older], [server.data, older])
   const total = server.data?.total ?? serverRows.length
   const hasMore = serverRows.length < total || local.length >= localLimit
@@ -80,7 +88,7 @@ export default function Entries() {
       return true
     })
   }, [local, serverRows, filter, search, sync.lastRunAt])  // eslint-disable-line react-hooks/exhaustive-deps
-  const refresh = async () => { if (me) { await runSync(me.id, true); await server.refresh(); load() } }
+  const refresh = async () => { if (me) { await runSync(me.id, true); await server.refresh(); await refused.refresh(); load() } }
   return (
     <View style={{ flex: 1 }}>
       <Header subtitle={me?.employee_code} title="My entries">
@@ -129,6 +137,7 @@ export default function Entries() {
         renderItem={({ item }) => {
           const l = item.local, s = item.server
           const pill = l ? STATE_PILL[l.state] : STATE_PILL.accepted
+          const no = l?.state === 'failed' ? refusedByKey.get(l.idempotency_key) : undefined
           return (
             <Pressable onPress={() => router.push({ pathname: '/entry/[id]', params: { id: l ? l.local_id : `s:${s!.id}` } })} style={st.item} accessibilityRole="button">
               <Row style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
@@ -141,10 +150,12 @@ export default function Entries() {
               <T tone="small">{categoryLabel(s?.category ?? l!.category)} · Mobile {s?.phone ?? l?.phone} · {new Date(item.when).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</T>
               <Row style={{ flexWrap: 'wrap', marginTop: 4, gap: 6 }}>
                 <Pill {...pill!} />
+                {no && <Pill text={REFUSED_PILL[no.status]} color={C.roof700} bg={C.roof50} icon="alert-circle-outline" />}
                 {statusText(s) && <Pill text={statusText(s)!} />}
                 {s?.tcs_id && <Pill text={`TCS: ${s.tcs_id}`} color={C.navy700} bg={C.navy100} icon="file-document-outline" />}
                 {s?.so_action && <Pill text={`${s.so_action}${s.so_action_date ? ` · ${s.so_action_date}` : ''}`} color={C.roof700} bg={C.roof50} icon="flag-outline" />}
               </Row>
+              {no && <T tone="small" style={{ color: C.roof700 }}>{no.reason}</T>}
             </Pressable>
           )
         }} />

@@ -1,6 +1,7 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { BarChart3, Download, Search } from 'lucide-react'
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Button, Card, cx, EmptyState, ErrorBox, Input, PageTitle, Select, Skeleton, StatCard, Table, Td } from '../../components/ui'
 import { api, download, errorMessage } from '../../services/api'
 import { useAuth } from '../../services/auth'
@@ -13,7 +14,7 @@ const isoToday = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60
 
 /** Section 4.5: 10 entries per present SO per day (all categories), 5 genuine Lead/Prospect; "AB" when absent. */
 export default function Compliance() {
-  const { can } = useAuth()
+  const { can, path } = useAuth()
   const { data: branches } = useBranches()
   const { data: regions } = useRegions()
   const [day, setDay] = useState(isoToday())
@@ -86,7 +87,7 @@ export default function Compliance() {
               >
                 {data.items.map((r) => (
                   <tr key={r.so_user_id}>
-                    <Td><div className="font-medium text-slate-900">{r.name}</div><div className="text-xs text-slate-500">{r.emp_code}{r.designation && ` · ${r.designation}`}</div></Td>
+                    <Td><Link className="font-medium text-brand-800 hover:underline" to={path(`team/${r.so_user_id}`)}>{r.name}</Link><div className="text-xs text-slate-500">{r.emp_code}{r.designation && ` · ${r.designation}`}</div></Td>
                     <Td>{r.branch ?? '—'}{r.region && <div className="text-xs text-slate-500">{r.region}</div>}</Td>
                     <Td>{r.state === 'N/A' ? 'Not joined yet' : r.attendance ?? <span className="text-slate-400">not marked</span>}</Td>
                     <Td className="tabular font-semibold">{r.entries}</Td>

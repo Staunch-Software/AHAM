@@ -3,6 +3,7 @@ import type { ReactElement } from 'react'
 import { Link, Navigate, Route, Routes } from 'react-router-dom'
 import { Loading } from '../components/ui'
 import Audit from '../features/admin/Audit'
+import DuplicateRequests from '../features/admin/DuplicateRequests'
 import Organization from '../features/admin/Organization'
 import Queues from '../features/admin/Queues'
 import Settings from '../features/admin/Settings'
@@ -23,6 +24,8 @@ import MyCalls from '../features/callcentre/MyCalls'
 import TeamAnalyticsPage from '../features/callcentre/TeamAnalyticsPage'
 import TrackerList from '../features/callcentre/TrackerList'
 import Compliance from '../features/compliance/Compliance'
+import OfficerProgress from '../features/team/OfficerProgress'
+import VoiceRecordings from '../features/compliance/VoiceRecordings'
 import Dashboard from '../features/dashboard/Dashboard'
 import EntryDetail from '../features/entries/EntryDetail'
 import EntryList from '../features/entries/EntryList'
@@ -44,11 +47,11 @@ export const makeQueryClient = () => new QueryClient({ defaultOptions: { queries
 
 const PAGES: Record<string, () => ReactElement> = {
   dashboard: () => <Dashboard />, leads: () => <BranchLeads />, actions: () => <Actions />, entries: () => <EntryList />,
-  compliance: () => <Compliance />, map: () => <MapPage />, team: () => <Team />, calls: () => <MyCalls />,
+  compliance: () => <Compliance />, 'voice-recordings': () => <VoiceRecordings />, map: () => <MapPage />, team: () => <Team />, calls: () => <MyCalls />,
   run: () => <DailyRun />, callers: () => <Callers />, tracker: () => <TrackerList />, 'green-channel': () => <GreenChannel />,
   'cc-actions': () => <CcActions />, performance: () => <CallPerformance />, 'team-analytics': () => <TeamAnalyticsPage />, uploads: () => <Uploads />,
   queues: () => <Queues />, takeoff: () => <Takeoff />, users: () => <Users />, organization: () => <Organization />,
-  settings: () => <Settings />, audit: () => <Audit />,
+  'repeat-requests': () => <DuplicateRequests />, settings: () => <Settings />, audit: () => <Audit />,
   irr: () => <IrrReport />, 'irr-analytics': () => <IrrAnalyticsPage />, 'irr-data': () => <DisbursementRegister />, 'irr-exceptions': () => <IrrExceptions />,
   'irr-settings': () => <IrrSettings />, 'entry-documents': () => <EntryDocuments />,
 }
@@ -86,6 +89,7 @@ function PortalRoutes({ portal }: { portal: PortalKey }) {
       <Route element={<Protected portal={portal} />}>
         <Route index element={<PortalHome portal={portal} />} />
         {items.map((i) => <Route key={i.to} path={i.to} element={<Gate perms={i.perms}>{PAGES[i.to]()}</Gate>} />)}
+        <Route path="team/:id" element={<Gate perms={['compliance.read']}><OfficerProgress /></Gate>} />
         <Route path="entries/:id" element={<Gate perms={['entries.read']}><EntryDetail /></Gate>} />
         <Route path="entry-documents/:id" element={<Gate perms={['documents.browse']}><EntryDocumentDetail /></Gate>} />
         {portal === 'callcentre' && <Route path="calls/:id" element={<Gate perms={['calls.work']}><CallScreen /></Gate>} />}

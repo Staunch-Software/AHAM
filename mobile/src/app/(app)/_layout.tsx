@@ -1,10 +1,13 @@
 import { Redirect } from 'expo-router'
 import { Tabs } from 'expo-router/tabs'
 import { useEffect } from 'react'
+import { PermissionSetup } from '@/components/PermissionSetup'
 import { Icon, type IconName } from '@/components/ui'
 import { registerBackgroundSync } from '@/lib/background'
+import { startDeviceReports } from '@/lib/deviceReport'
+import { recoverRecording } from '@/lib/recordings'
 import { useSession } from '@/lib/session'
-import { startSyncTriggers, useSyncStatus } from '@/lib/sync'
+import { runSync, startSyncTriggers, useSyncStatus } from '@/lib/sync'
 import { C, F } from '@/lib/theme'
 
 const tab = (icon: IconName) => ({ color, focused }: { color: unknown; focused: boolean }) => (
@@ -18,11 +21,17 @@ export default function AppLayout() {
   useEffect(() => {
     if (!ownerId) return
     registerBackgroundSync()
-    return startSyncTriggers(ownerId)
+    // a recording cut off last time (battery, app closed) is saved now and sent with the rest
+    recoverRecording().then((saved) => { if (saved) return runSync(ownerId) }).catch(() => {})
+    const stopReports = startDeviceReports(ownerId)
+    const stopSync = startSyncTriggers(ownerId)
+    return () => { stopReports(); stopSync() }
   }, [ownerId])
   if (status !== 'signedIn' || !me) return <Redirect href="/login" />
   if (me.must_change_password) return <Redirect href="/change-password" />
   return (
+    <>
+    <PermissionSetup />
     <Tabs screenOptions={{
       headerShown: false, tabBarActiveTintColor: C.navy700, tabBarInactiveTintColor: '#94A3B8',
       tabBarLabelStyle: { fontFamily: F.semibold, fontSize: 11 }, tabBarStyle: { height: 64, paddingTop: 6, paddingBottom: 8, borderTopColor: C.line },
@@ -33,5 +42,6 @@ export default function AppLayout() {
       <Tabs.Screen name="entries" options={{ title: 'My entries', tabBarIcon: tab('clipboard-text'), tabBarBadge: sync.pending ? sync.pending : undefined }} />
       <Tabs.Screen name="account" options={{ title: 'Me', tabBarIcon: tab('account-circle') }} />
     </Tabs>
+    </>
   )
 }

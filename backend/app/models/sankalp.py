@@ -96,6 +96,8 @@ class SankalpEntry(Base):
     source: Mapped[str] = mapped_column(String(10), default="app", server_default="app")  # app | import
     import_batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("import_batches.id"))
     call_group: Mapped[str] = mapped_column(String(10))  # lead | dsa_cp | none
+    # the earlier entry with the same mobile number, when this one is a repeat (services/duplicates.py)
+    repeat_of_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("sankalp_entries.id"))
     # Calling state (derived)
     selection_status: Mapped[str | None] = mapped_column(String(60))  # "Allocate" or a "Not called – …" status
     selection_run_on: Mapped[date | None] = mapped_column(Date)
@@ -128,6 +130,35 @@ class SankalpEntry(Base):
     category_review: Mapped[str | None] = mapped_column(String(10))  # pending | done (branch answer code 2)
     created_at: Mapped[datetime] = _ts(server_default=func.now())
     updated_at: Mapped[datetime] = _ts(server_default=func.now(), onupdate=func.now())
+
+
+class RefusedEntry(Base):
+    """An entry refused because its mobile number was entered too recently, kept so the SO can ask the admin to accept
+    it. `body` is the entry exactly as the phone sent it."""
+
+    __tablename__ = "refused_entries"
+    __table_args__ = (
+        UniqueConstraint("company_id", "idempotency_key", name="uq_refused_idempotency"),
+        Index("ix_refused_company_status", "company_id", "status"),
+        Index("ix_refused_so", "so_user_id", "created_at"),
+    )
+    id: Mapped[uuid.UUID] = _id()
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"))
+    so_user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    idempotency_key: Mapped[str] = mapped_column(String(100))
+    body: Mapped[dict] = mapped_column(JSONB)
+    request_hash: Mapped[str] = mapped_column(String(64))
+    phone: Mapped[str] = mapped_column(String(10))
+    existing_entry_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("sankalp_entries.id"))
+    reason: Mapped[str] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(10))  # refused | requested | accepted | rejected
+    request_note: Mapped[str | None] = mapped_column(String(500))
+    requested_at: Mapped[datetime | None] = _ts()
+    decided_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    decided_at: Mapped[datetime | None] = _ts()
+    decision_note: Mapped[str | None] = mapped_column(String(500))
+    entry_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("sankalp_entries.id"))
+    created_at: Mapped[datetime] = _ts(server_default=func.now())
 
 
 class EntryEvent(Base):

@@ -72,6 +72,7 @@ export interface LocalRecording {
   error_code: string | null
   suggestions: string | null // JSON from the server, once ready
   late: number // 1 = the result arrived after the draft was submitted: shown, never applied
+  quality: 'good' | 'low' | 'none' | null // how much voice the phone heard; null when it could not judge
   created_at: number
 }
 
@@ -86,7 +87,7 @@ export interface LocalConsent {
   uploaded: number
 }
 
-const VERSION = 2
+const VERSION = 3
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null
 
 export function getDb(): Promise<SQLite.SQLiteDatabase> {
@@ -106,6 +107,7 @@ async function migrate(db: SQLite.SQLiteDatabase) {
   // step by step, so a phone on any older version reaches the newest without losing data
   if (version < 1) await db.execAsync(V1)
   if (version < 2) await db.execAsync(V2)
+  if (version < 3) await db.execAsync('ALTER TABLE recordings ADD COLUMN quality TEXT; PRAGMA user_version = 3;')
 }
 
 const V1 = `
@@ -221,9 +223,9 @@ export async function localDayCounts(ownerId: string, sinceDay: string): Promise
 // ---------------------------------------------------------------- voice recordings and consents
 export async function insertRecording(r: Omit<LocalRecording, 'attempts' | 'next_attempt_at' | 'last_error' | 'error_code' | 'suggestions' | 'late' | 'state'>) {
   await (await getDb()).runAsync(
-    `INSERT INTO recordings (id, owner_id, draft_id, mode, language, form_version, path, mime, duration_ms, size, sha256, consent_id, state, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'saved', ?)`,
-    r.id, r.owner_id, r.draft_id, r.mode, r.language, r.form_version, r.path, r.mime, r.duration_ms, r.size, r.sha256, r.consent_id, r.created_at)
+    `INSERT INTO recordings (id, owner_id, draft_id, mode, language, form_version, path, mime, duration_ms, size, sha256, consent_id, state, created_at, quality)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'saved', ?, ?)`,
+    r.id, r.owner_id, r.draft_id, r.mode, r.language, r.form_version, r.path, r.mime, r.duration_ms, r.size, r.sha256, r.consent_id, r.created_at, r.quality)
 }
 
 export async function getRecording(id: string): Promise<LocalRecording | null> {

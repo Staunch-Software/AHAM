@@ -58,6 +58,7 @@ class InitiateIn(BaseModel):
     size_bytes: int = Field(gt=0)
     sha256: str = Field(pattern=r"^[0-9a-fA-F]{64}$")
     duration_ms: int = Field(gt=0)
+    voice_quality: Literal["good", "low", "none"] | None = None  # older apps do not send it
 
 
 def _state(r: Recording) -> dict:
@@ -130,7 +131,7 @@ async def initiate(body: InitiateIn, user: User = Depends(require_agent), s: Asy
     r = Recording(id=body.recording_id, company_id=user.company_id, so_user_id=user.id, draft_id=body.draft_id,
                   entry_id=entry_id, mode=body.mode, language=body.language, form_version=body.form_version,
                   consent_id=body.consent_id if body.mode == "conversation" else None, mime_type=body.mime_type,
-                  size_bytes=body.size_bytes, sha256=body.sha256.lower(), duration_ms=body.duration_ms,
+                  size_bytes=body.size_bytes, sha256=body.sha256.lower(), duration_ms=body.duration_ms, voice_quality=body.voice_quality,
                   status="uploading", attempts=0)
     s.add(r)
     audit(s, user, "recording.started", "recording", r.id,

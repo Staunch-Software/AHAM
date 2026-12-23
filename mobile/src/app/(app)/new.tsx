@@ -7,11 +7,11 @@ import { NO_VOICE, VoiceCard, type VoiceDraft, VoiceFieldNote } from '@/componen
 import { Banner, Button, Card, Chip, Field, Icon, type IconName, Pill, Row, T } from '@/components/ui'
 import { api, lastServerContact } from '@/lib/api'
 import { GPS_TIMEOUT_MS, MAX_PHOTOS } from '@/lib/config'
-import { kvGet, kvSet, recordingsOfDraft, saveEntry } from '@/lib/db'
+import { getEntry, kvGet, kvSet, recordingsOfDraft, saveEntry } from '@/lib/db'
 import { discardTop, hasContent, leftAtText, putAside, restoreTop, type Unfinished } from '@/lib/drafts'
 import { type Fix, getFix } from '@/lib/location'
 import { CameraDenied, deletePhotoFile, type DraftPhoto, takePhoto } from '@/lib/photos'
-import { deleteRecording, type RecordingPolicy } from '@/lib/recordings'
+import { deleteRecording, type RecordingPolicy, recordingOn } from '@/lib/recordings'
 import { useCached } from '@/lib/remote'
 import { CATEGORIES, type CategoryKey, cleanPhone, entryCode, istDate, phoneProblem } from '@/lib/rules'
 import { useSession } from '@/lib/session'
@@ -112,18 +112,18 @@ export default function NewEntry() {
     <VoiceFieldNote review={d.review} field={field} value={value} onUse={() => setD((x) => applyHeard(x, field))}
       onPick={(other) => setD((x) => pickOther(x, field, other))} />
   )
-  // A customer who is already a converted lead (TCS lead ID or login) is not entered again: checked here while
-  // online, and again by the server when the entry is sent (an offline entry is refused then, with the reason).
-  const [alreadyLead, setAlreadyLead] = useState<string | null>(null)
+  // A mobile number that is already in an entry: said here while online, and checked again by the server when the
+  // entry is sent. When the admin's setting blocks it, the entry can only be kept to ask the admin to accept it.
+  const [duplicate, setDuplicate] = useState<{ blocked: boolean; message: string } | null>(null)
   const typedPhone = cleanPhone(d.phone)
   const phoneOk = !phoneProblem(d.phone)
   useEffect(() => {
-    setAlreadyLead(null)
+    setDuplicate(null)
     if (!phoneOk) return
     let live = true
     const t = setTimeout(() => {
-      api<{ lead: { message: string } | null }>('GET', `/entries/check-phone?phone=${encodeURIComponent(typedPhone)}`)
-        .then((r) => { if (live) setAlreadyLead(r.lead?.message ?? null) })
+      api<{ duplicate: { blocked: boolean; message: string } | null }>('GET', `/entries/check-phone?phone=${encodeURIComponent(typedPhone)}`)
+        .then((r) => { if (live) setDuplicate(r.duplicate ?? null) })
         .catch(() => {})  // offline or no answer: the server checks when the entry is sent
     }, 400)
     return () => { live = false; clearTimeout(t) }
@@ -132,7 +132,7 @@ export default function NewEntry() {
     category: !d.category ? 'Choose who you met' : null,
     cpSubtype: d.category === 'contact_point' && !d.cpSubtype ? 'Choose the CP sub-type' : null,
     name: !d.name.trim() ? 'Enter the name of the person met' : null,
-    phone: phoneProblem(d.phone) ?? alreadyLead,
+    phone: phoneProblem(d.phone),
     purpose: !d.purpose.trim() ? 'Write the purpose of the visit' : null,
     description: !d.description.trim() ? 'Write what was discussed in the meeting' : null,
   }
@@ -151,9 +151,31 @@ export default function NewEntry() {
   }
   const removePhoto = (p: DraftPhoto) => { deletePhotoFile(p.path); set('photos', d.photos.filter((x) => x.id !== p.id)) }
 
-  const submit = useCallback(async () => {
+  const submit = useCallback(async (askingAdmin = false, noRecordingOk = false) => {
     setTouched(true)
     if (!valid || !me || !d.category) return
+    if (duplicate?.blocked && !askingAdmin) {
+      Alert.alert('This number cannot be added', duplicate.message, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Save and ask admin', onPress: () => { submit(true, noRecordingOk) } },
+      ])
+      return
+    }
+    // forgot to record, or still recording? Asked only where recording is on and the customer did not refuse.
+    const canRecord = policy.data?.recording_conversation_enabled || policy.data?.recording_dictation_enabled
+    if (canRecord && !noRecordingOk && d.voice.consent !== 'declined') {
+      if (await recordingOn(d.draftId).catch(() => false)) {
+        Alert.alert('Recording is still on', 'Press Stop first, then Submit.')
+        return
+      }
+      if (!(await recordingsOfDraft(d.draftId).catch(() => [])).length) {
+        Alert.alert('No voice recording', 'This entry has no recording. Record it now, while you can.', [
+          { text: 'Record now', style: 'cancel' },
+          { text: 'Submit without it', onPress: () => { submit(askingAdmin, true) } },
+        ])
+        return
+      }
+    }
     // The entry's time is this moment: stamped before anything else, never the time it reaches the server.
     const submittedAt = new Date()
     setSaving(true)
@@ -178,12 +200,20 @@ export default function NewEntry() {
       setSaved({ code, localId, fix, sent: null })
       setD(freshDraft())
       setTouched(false)
-      const report = await runSync(me.id)
-      setSaved((s) => (s && s.localId === localId ? { ...s, sent: !!report && report.accepted > 0 && !report.stopped } : s))
+      await runSync(me.id)
+      // a pass already running when this was saved does not include it: run one that does
+      if ((await getEntry(localId))?.state === 'queued') await runSync(me.id)
+      const state = (await getEntry(localId))?.state
+      if (state === 'failed') {  // refused: its screen says why, and can ask the admin
+        setSaved(null)
+        router.push({ pathname: '/entry/[id]', params: { id: localId } })
+        return
+      }
+      setSaved((s) => (s && s.localId === localId ? { ...s, sent: state === 'accepted' } : s))
     } catch (e) {
       Alert.alert('Not saved', (e as Error)?.message ?? 'The entry could not be saved on this phone.')
     } finally { setSaving(false) }
-  }, [valid, me, d, cleaned, draftKey])
+  }, [valid, me, d, cleaned, draftKey, duplicate, policy.data])
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
@@ -237,6 +267,7 @@ export default function NewEntry() {
               error={d.phone.length >= 10 || touched ? errors.phone : null} testID="f-phone"
               hint={!errors.phone ? `Saved as ${cleaned.replace(/(\d{5})(\d{5})/, '$1 $2')}` : 'Only Indian mobile numbers (10 digits, starting 6-9)'}
               right={!errors.phone ? <Icon name="check-circle" color={C.green600} /> : null} />
+            {!!duplicate && <Banner tone={duplicate.blocked ? 'error' : 'warn'} icon="alert-circle-outline">{duplicate.message}</Banner>}
             {voiceNote('phone', d.phone)}
           </View>
           <View style={st.field}>
@@ -279,7 +310,7 @@ export default function NewEntry() {
         </Card>
 
         {touched && !valid && <Banner tone="error" icon="alert-circle-outline">Fix the fields marked in red.</Banner>}
-        <Button title={saving ? 'Saving… (getting GPS)' : 'Submit entry'} icon="send" busy={saving} onPress={submit} testID="f-submit" />
+        <Button title={saving ? 'Saving… (getting GPS)' : 'Submit entry'} icon="send" busy={saving} onPress={() => submit()} testID="f-submit" />
         <T tone="small" style={{ textAlign: 'center' }}>The time and place recorded are those of this Submit press, even if you are offline now.</T>
       </ScrollView>
 

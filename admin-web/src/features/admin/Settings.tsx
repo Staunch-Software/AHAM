@@ -77,6 +77,46 @@ function SankalpSettings() {
   )
 }
 
+function DuplicateMobile() {
+  const qc = useQueryClient()
+  const { data } = useQuery({ queryKey: ['settings'], queryFn: async () => (await api.get<S>('/settings')).data })
+  const [on, setOn] = useState(false)
+  const [period, setPeriod] = useState('30')
+  const [unit, setUnit] = useState('days')
+  useEffect(() => {
+    if (!data) return
+    setOn(data.duplicate_mobile_block_enabled)
+    setPeriod(String(data.duplicate_mobile_block_period))
+    setUnit(data.duplicate_mobile_block_unit)
+  }, [data])
+  const m = useMutation({
+    mutationFn: async () => (await api.patch<S>('/settings', { duplicate_mobile_block_enabled: on, duplicate_mobile_block_period: Number(period), duplicate_mobile_block_unit: unit })).data,
+    onSuccess: (d) => qc.setQueryData(['settings'], d),
+  })
+  if (!data) return null
+  const valid = Number.isInteger(Number(period)) && Number(period) >= 1 && Number(period) <= 3650
+  return (
+    <Card title="Repeat mobile numbers" subtitle="What happens when a Sales Officer enters a mobile number that is already in an entry."
+      actions={<div className="flex items-center gap-3">{m.isSuccess && <span className="flex items-center gap-1 text-xs text-emerald-700"><Check size={14} aria-hidden="true" />Saved</span>}
+        <Button small disabled={m.isPending || !valid} onClick={() => m.mutate()}><Save size={14} aria-hidden="true" />Save</Button></div>}>
+      <ErrorBox error={m.error ? errorMessage(m.error) : null} />
+      <div className="space-y-3">
+        <Toggle label={on ? 'On: the number is blocked for a period' : 'Off: nothing is blocked'} checked={on} onChange={(c) => { setOn(c); m.reset() }} />
+        {on && (
+          <div className="flex flex-wrap items-center gap-2 text-sm text-slate-800">
+            <span>Allow the same number again after</span>
+            <Input type="number" min={1} max={3650} className="!w-24" aria-label="Waiting period" value={period} onChange={(e) => { setPeriod(e.target.value); m.reset() }} />
+            <Select className="!w-32" aria-label="Days or months" value={unit} onChange={(e) => { setUnit(e.target.value); m.reset() }}><option value="days">days</option><option value="months">months</option></Select>
+          </div>
+        )}
+        <Note>{on
+          ? 'Counted from the latest accepted entry of the number, for every Sales Officer. A blocked Sales Officer can ask you to accept it (Repeat number requests).'
+          : 'Every entry is saved, including numbers that are already leads. A repeat shows the earlier entry and its status on the entry page.'}</Note>
+      </div>
+    </Card>
+  )
+}
+
 function Holidays() {
   const qc = useQueryClient()
   const year = new Date().getFullYear()
@@ -208,6 +248,7 @@ export default function Settings() {
       <PageTitle subtitle="Settings live in the database: no code change is needed to move a window or a target.">Settings</PageTitle>
       {!can('settings.manage') && <Note>Only the system admin changes the Sankalp settings.</Note>}
       <div className="space-y-6">
+        {can('settings.manage') && <DuplicateMobile />}
         {can('settings.manage') && <SankalpSettings />}
         {can('settings.manage') && <LoanChecklist />}
         <div className="grid gap-6 lg:grid-cols-2">

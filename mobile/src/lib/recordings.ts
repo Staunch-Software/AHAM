@@ -1,7 +1,12 @@
 import * as Crypto from 'expo-crypto'
-import { getRecordingPermissionsAsync, RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, type RecordingOptions } from 'expo-audio'
+import {
+  getRecordingPermissionsAsync, RecordingPresets, requestNotificationPermissionsAsync, requestRecordingPermissionsAsync, setAudioModeAsync,
+  type RecordingOptions,
+} from 'expo-audio'
 import { Directory, File, Paths } from 'expo-file-system'
-import { insertConsent, insertRecording, type LocalRecording, removeRecordingRow, updateRecording } from './db'
+import { Platform } from 'react-native'
+import { adtsDurationMs } from './adts'
+import { insertConsent, insertRecording, kvDelete, kvGet, kvSet, type LocalRecording, removeRecordingRow, updateRecording } from './db'
 
 /**
  * Voice recordings on the phone: the audio lives in app-private storage (Paths.document/recordings, not shared with
@@ -15,11 +20,14 @@ export const LANGUAGES: { code: string; label: string }[] = [
   { code: 'ml-IN', label: 'Malayalam' }, { code: 'te-IN', label: 'Telugu' }, { code: 'hi-IN', label: 'Hindi' },
 ]
 
-/** AAC in an M4A file, 16 kHz mono: what Speech-to-Text works with, and small (~0.5 MB a minute). */
+/**
+ * AAC, 16 kHz mono: what Speech-to-Text works with, and small (~0.5 MB a minute). On Android it is raw AAC (ADTS), not
+ * M4A: every part already written can be played even if the battery dies or the app is closed before Stop.
+ */
 export const RECORDING_OPTIONS: RecordingOptions = {
-  extension: '.m4a', sampleRate: 16000, numberOfChannels: 1, bitRate: 64000,
+  extension: '.m4a', directory: 'document', sampleRate: 16000, numberOfChannels: 1, bitRate: 64000,
   isMeteringEnabled: true, // the level (dBFS) in the recorder state: the mic check and the level bar
-  android: { extension: '.m4a', outputFormat: 'mpeg4', audioEncoder: 'aac', sampleRate: 16000 },
+  android: { extension: '.aac', outputFormat: 'aac_adts', audioEncoder: 'aac', sampleRate: 16000 },
   ios: { ...RecordingPresets.HIGH_QUALITY.ios, sampleRate: 16000 },
   web: RecordingPresets.HIGH_QUALITY.web,
 }
@@ -32,7 +40,7 @@ export interface RecordingPolicy {
   recording_consent_notice_version: string
 }
 
-export { levelOf, type LevelSample, micCheck, type MicState } from './micCheck'
+export { levelOf, type LevelSample, micCheck, type MicState, newVoiceWatch, qualityOf, VOICE_DB, type VoiceProblem, watchVoice } from './micCheck'
 
 export const MIC_OFF_TEXT = "We can't hear anything, so the recording was stopped and not kept. Turn on Microphone access (swipe down " +
   'from the top of the screen), end any call that is using the mic, then tap Record again.'
@@ -44,7 +52,10 @@ export async function ensureMic(): Promise<void> {
   let perm = await getRecordingPermissionsAsync()
   if (!perm.granted && perm.canAskAgain) perm = await requestRecordingPermissionsAsync()
   if (!perm.granted) throw new MicDenied('Allow microphone access in Settings to record. You can still fill the form by hand.')
-  await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true })
+  // for the "Recording audio" notification; recording works without it
+  if (Platform.OS === 'android') await requestNotificationPermissionsAsync().catch(() => {})
+  // goes on with the screen off or another app open
+  await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, allowsBackgroundRecording: true })
 }
 
 /** Deletes a recording that is not kept (the mic heard nothing). */
@@ -53,7 +64,7 @@ export function discardTemp(uri: string | null) {
 }
 
 export async function releaseMic() {
-  try { await setAudioModeAsync({ allowsRecording: false }) } catch { /* nothing to release */ }
+  try { await setAudioModeAsync({ allowsRecording: false, allowsBackgroundRecording: false }) } catch { /* nothing to release */ }
 }
 
 const dir = () => {
@@ -65,20 +76,47 @@ const dir = () => {
 const hex = (buf: ArrayBuffer) => Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('')
 
 /** Moves a finished recording into app storage and saves it on the phone ("Saved offline"); the sync uploads it. */
-export async function keepRecording(tempUri: string, meta: { ownerId: string; draftId: string; mode: LocalRecording['mode']; language: string; consentId: string | null; durationMs: number }): Promise<LocalRecording> {
+export async function keepRecording(tempUri: string, meta: { ownerId: string; draftId: string; mode: LocalRecording['mode']; language: string; consentId: string | null; durationMs: number; quality?: LocalRecording['quality'] }): Promise<LocalRecording> {
   const id = Crypto.randomUUID()
-  const target = new File(dir(), `${id}.m4a`)
   const src = new File(tempUri)
+  const aac = tempUri.endsWith('.aac')
+  const target = new File(dir(), `${id}.${aac ? 'aac' : 'm4a'}`)
   await src.copy(target)
   try { src.delete() } catch { /* the recorder's own cache file */ }
   const bytes = await target.bytes()
   const rec = {
     id, owner_id: meta.ownerId, draft_id: meta.draftId, mode: meta.mode, language: meta.language, form_version: FORM_VERSION,
-    path: target.uri, mime: 'audio/mp4', duration_ms: Math.round(meta.durationMs), size: bytes.byteLength,
-    sha256: hex(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes)), consent_id: meta.consentId, created_at: Date.now(),
+    path: target.uri, mime: aac ? 'audio/aac' : 'audio/mp4', duration_ms: Math.round(meta.durationMs), size: bytes.byteLength,
+    sha256: hex(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, bytes)), consent_id: meta.consentId, created_at: Date.now(), quality: meta.quality ?? null,
   }
   await insertRecording(rec)
   return { ...rec, state: 'saved', attempts: 0, next_attempt_at: 0, last_error: null, error_code: null, suggestions: null, late: 0 }
+}
+
+/** The recording being made right now, noted on the phone so that it is not lost if the app never reaches Stop. */
+export interface InProgress {
+  uri: string; ownerId: string; draftId: string; mode: LocalRecording['mode']; language: string; consentId: string | null
+}
+const IN_PROGRESS = 'rec_in_progress'
+/** Is a recording of this draft still running? */
+export const recordingOn = async (draftId: string) => (await kvGet<InProgress>(IN_PROGRESS))?.draftId === draftId
+export const noteRecording = (r: InProgress) => kvSet(IN_PROGRESS, r)
+export const forgetRecording = () => kvDelete(IN_PROGRESS)
+
+/**
+ * Saves a recording that was cut off (battery died, phone switched off, app closed). Called when the app starts, so
+ * nothing is being recorded then. Returns whether one was saved.
+ */
+export async function recoverRecording(): Promise<boolean> {
+  const r = await kvGet<InProgress>(IN_PROGRESS)
+  if (!r) return false
+  const file = new File(r.uri)
+  const durationMs = file.exists ? adtsDurationMs(await file.bytes()) : 0
+  const { uri, ...meta } = r
+  if (durationMs >= 1000) await keepRecording(uri, { ...meta, durationMs: Math.min(durationMs, MAX_RECORDING_MS) })
+  else discardTemp(uri)
+  await forgetRecording()
+  return durationMs >= 1000
 }
 
 export function deleteAudioFile(path: string | null) {

@@ -51,6 +51,7 @@ class Recording(Base):
     size_bytes: Mapped[int] = mapped_column(BigInteger)
     sha256: Mapped[str] = mapped_column(String(64))
     duration_ms: Mapped[int] = mapped_column(Integer)
+    voice_quality: Mapped[str | None] = mapped_column(String(10))  # good | low | none, judged by the phone
     storage_key: Mapped[str | None] = mapped_column(String(500))
     status: Mapped[str] = mapped_column(String(20), default="uploading", index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0)
@@ -66,6 +67,23 @@ class Recording(Base):
     deleted_at: Mapped[datetime | None] = _ts()
     created_at: Mapped[datetime] = _ts(server_default=func.now())
     updated_at: Mapped[datetime] = _ts(server_default=func.now(), onupdate=func.now())
+
+
+class DeviceStatus(Base):
+    """What a person's phone last reported about the permissions and switches a recording needs."""
+
+    __tablename__ = "device_status"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    company_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("companies.id"), index=True)
+    mic: Mapped[bool] = mapped_column()
+    location: Mapped[bool] = mapped_column()
+    gps: Mapped[bool] = mapped_column()
+    notifications: Mapped[bool] = mapped_column()
+    battery_saver: Mapped[bool] = mapped_column()
+    unrestricted: Mapped[bool] = mapped_column()
+    app_version: Mapped[str] = mapped_column(String(20))
+    reported_at: Mapped[datetime] = _ts(server_default=func.now())
 
 
 class SpeechCheck(Base):

@@ -27,8 +27,10 @@ Corrections (wrong number, wrong SO, wrong category) can happen on the side at a
 - **Entry ID** = `EmpID-YYYYMMDD-HHMMSS` of the moment Submit was pressed (or the date and time met, for a bulk
   upload). It never changes. An entry made offline keeps its own time when it reaches the server.
 - The mobile number is cleaned (`+91`, spaces, a leading 0 removed) and must be 10 digits starting 6–9.
-- **A customer who is already a lead is refused**: if any earlier entry for the same mobile number has a TCS lead
-  ID or a login, the phone shows who entered the customer and when, and the server refuses the entry.
+- **A repeated mobile number** follows the system admin's setting (**Settings → Repeat mobile numbers**, off by
+  default). Off: every entry is saved, and a repeat shows the earlier entry and its status. On: the number is refused
+  for every SO until the chosen days or months after its latest accepted entry. The SO sees who entered it and when,
+  and can ask the admin to accept it (**Repeat number requests**).
 - **Counts on:** the entry date; a Sunday or holiday counts on the next working day.
 - **Daily compliance:** each present SO should make **10 entries a day, 5 of them Lead/Prospect**. Absent = "AB".
 
@@ -307,10 +309,11 @@ TCS ID 4851005 matches no entry: a branch walk-in, not a Sankalp customer.
 Note on Nagarjuna Rao: the app follows section 11.3 as written (same date → lower Entry ID). Whether the earlier
 time, or the entry the call centre actually called, should win instead is a rule to confirm with Aham.
 
-### Step 11: a converted lead is not entered again (Ravi on the phone)
-**New entry** → mobile **9000100001** (Nagarjuna Rao). Under the number the phone says the customer is already a lead
-(TCS lead ID TCS-L-100001) from Srinivas Naidu's entry of 07 Nov 2026, and Submit is blocked. If the phone is offline,
-the entry is saved, then refused by the server when it syncs, with the same reason.
+### Step 11: a repeated mobile number (Ravi on the phone, then the admin)
+As admin, turn on **Settings → Repeat mobile numbers** (30 days). **New entry** with a number entered in the last 30
+days: the phone says who entered it and when it can be entered again. **Submit** offers **Save and ask admin**; on the
+entry, write why and tap **Ask admin to accept**. The admin accepts or rejects it under **Repeat number requests**. An
+entry made offline is refused when it syncs, with the same reason and button.
 
 ### Step 12: the incentive file and exports (Hari Prasad)
 **Takeoff export** → 01-11-2026 to today → Download: one row per entry with the four flags (customer validated,

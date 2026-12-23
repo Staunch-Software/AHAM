@@ -24,12 +24,13 @@ from app.models import (
     OutboxEvent,
     Photo,
     Recording,
+    RefusedEntry,
     Region,
     SankalpEntry,
     User,
 )
 from app.security.rbac import has_perm
-from app.services import calendar
+from app.services import calendar, duplicates
 from app.services.distance import distance_status_for_api
 from app.services.geocoding import place_status_for_api
 from app.services.periods import tz_of
@@ -116,41 +117,36 @@ async def _existing(s: AsyncSession, company_id: uuid.UUID, key: str) -> Sankalp
                                                        SankalpEntry.idempotency_key == key))).scalar_one_or_none()
 
 
+async def _refused(s: AsyncSession, company_id: uuid.UUID, key: str) -> RefusedEntry | None:
+    return (await s.execute(select(RefusedEntry).where(RefusedEntry.company_id == company_id,
+                                                       RefusedEntry.idempotency_key == key))).scalar_one_or_none()
+
+
+def _refusal(r: RefusedEntry) -> dict:
+    message = r.reason
+    if r.status == "rejected":
+        message = f"The admin did not accept this entry{f': {r.decision_note}' if r.decision_note else ''}. {r.reason}"
+    return {"code": "duplicate_mobile", "refused_id": str(r.id), "status": r.status, "message": message}
+
+
 def _replay(e: SankalpEntry, user: User, req_hash: str) -> dict:
     if e.original_so_user_id != user.id or e.request_hash != req_hash:
         raise HTTPException(409, {"code": "idempotency_conflict", "message": "Key reused with a different request"})
     return _receipt(e, True)
 
 
-async def converted_lead(s: AsyncSession, company_id: uuid.UUID, phone: str,
-                         exclude_id: uuid.UUID | None = None) -> dict | None:
-    """The earlier entry that already made this mobile number a lead (a TCS lead ID on its lead card, or a login),
-    with a message saying so; None when there is none. A converted lead is not entered again, by any SO.
-    exclude_id: the entry being edited, which never blocks itself."""
-    stmt = (select(SankalpEntry, User.full_name, LeadCard.lead_id).join(User, User.id == SankalpEntry.so_user_id)
-            .outerjoin(LeadCard, LeadCard.entry_id == SankalpEntry.id)
-            .where(SankalpEntry.company_id == company_id, SankalpEntry.phone == phone,
-                   or_(LeadCard.lead_id.is_not(None), SankalpEntry.tcs_id.is_not(None))))
-    if exclude_id:
-        stmt = stmt.where(SankalpEntry.id != exclude_id)
-    row = (await s.execute(stmt.order_by(SankalpEntry.submitted_at_device).limit(1))).first()
-    if not row:
-        return None
-    e, so_name, lead_id = row
-    what = f"TCS lead ID {lead_id}" if lead_id else f"logged in, TCS ID {e.tcs_id}"
-    return {"code": "already_a_lead", "entry_code": e.entry_code, "so_name": so_name, "entry_date": str(e.entry_date),
-            "lead_id": lead_id, "tcs_id": e.tcs_id,
-            "message": f"This customer is already a lead ({what}) from {so_name}'s entry {e.entry_code} of "
-                       f"{e.entry_date:%d %b %Y}. A new entry for this mobile number is not accepted."}
-
-
 @router.get("/entries/check-phone")
 async def check_phone(phone: str = Query(max_length=50), user: User = Depends(require_perm("entries.create")),
                       s: AsyncSession = Depends(get_session)):
-    """For the entry form while the SO types the number: is it valid, and is the customer already a lead?"""
+    """For the entry form while the SO types the number: is it valid, and was it entered before?"""
     cleaned = clean_phone(phone)
     valid = is_valid_phone(cleaned)
-    return {"phone": cleaned, "valid": valid, "lead": await converted_lead(s, user.company_id, cleaned) if valid else None}
+    found = None
+    if valid:
+        cfg = await load_settings(s, user.company_id)
+        found = await duplicates.check(s, cfg, user.company_id, cleaned, await company_today(s, user.company_id))
+    # "lead" is what app versions before this setting read to stop the SO: filled only when the number is refused
+    return {"phone": cleaned, "valid": valid, "duplicate": found, "lead": found if found and found["blocked"] else None}
 
 
 async def add_entry(s: AsyncSession, so: User, *, category: str, subtype: CpSubtype | None, name: str, phone: str,
@@ -178,6 +174,7 @@ async def add_entry(s: AsyncSession, so: User, *, category: str, subtype: CpSubt
         code = f"{base_code}-{n}"
     loc = location
     has_fix = loc.latitude is not None
+    previous = await duplicates.latest_entry(s, so.company_id, phone)
     e = SankalpEntry(
         company_id=so.company_id, entry_code=code, emp_code=so.employee_code.upper(),
         so_user_id=so.id, original_so_user_id=so.id, branch_id=so.branch_id, spoke=so.spoke,
@@ -196,6 +193,7 @@ async def add_entry(s: AsyncSession, so: User, *, category: str, subtype: CpSubt
         received_at_server=received, idempotency_key=idempotency_key, client_entry_id=client_entry_id,
         request_hash=req_hash, photo_count=photo_count, call_group=rules.CALL_GROUP[category],
         rag="PENDING" if rules.CALL_GROUP[category] != "none" else "NA", source=source, import_batch_id=import_batch_id,
+        repeat_of_id=previous.id if previous else None,
     )
     s.add(e)
     return e
@@ -213,6 +211,11 @@ async def create_entry(body: EntryIn, user: User = Depends(require_perm("entries
                     {"k": f"{user.company_id}:{body.idempotency_key}"})
     if prior := await _existing(s, user.company_id, body.idempotency_key):
         return _replay(prior, user, req_hash)
+    # refused before: the same answer again (the admin's decision is the only way it gets in)
+    if refused := await _refused(s, user.company_id, body.idempotency_key):
+        if refused.so_user_id != user.id or refused.request_hash != req_hash:
+            raise HTTPException(409, {"code": "idempotency_conflict", "message": "Key reused with a different request"})
+        raise HTTPException(409, _refusal(refused))
 
     if not user.branch_id:
         raise HTTPException(409, {"code": "no_branch", "message": "You are not on the roster of any branch. Ask HR to fix your roster record."})
@@ -253,8 +256,18 @@ async def create_entry(body: EntryIn, user: User = Depends(require_perm("entries
                 errors.append({"field": "photo_ids", "message": f"Photo {pid} already belongs to another entry"})
     if errors:
         raise HTTPException(422, {"code": "validation_failed", "errors": errors})
-    if lead := await converted_lead(s, user.company_id, phone):
-        raise HTTPException(409, lead)
+    await duplicates.lock_phone(s, user.company_id, phone)
+    cfg = await load_settings(s, user.company_id)
+    company = await s.get(Company, user.company_id)
+    found = await duplicates.check(s, cfg, user.company_id, phone,
+                                   calendar.entry_date(body.submitted_at_device, tz_of(company.timezone)))
+    if found and found["blocked"]:
+        refused = RefusedEntry(company_id=user.company_id, so_user_id=user.id, idempotency_key=body.idempotency_key,
+                               body=body.model_dump(mode="json"), request_hash=req_hash, phone=phone,
+                               existing_entry_id=uuid.UUID(found["id"]), reason=found["message"], status="refused")
+        s.add(refused)
+        await s.commit()
+        raise HTTPException(409, {**found, **_refusal(refused)})
 
     e = await add_entry(s, user, category=body.category, subtype=subtype, name=name, phone=phone, phone_raw=body.phone,
                         description=description, keka_photo_time=body.keka_photo_time,
@@ -263,23 +276,7 @@ async def create_entry(body: EntryIn, user: User = Depends(require_perm("entries
                         location=loc, clock_at_last_contact=body.device_clock_at_last_contact, photo_count=len(photos),
                         purpose=purpose)
     try:
-        await s.flush()
-        entry_ref = "".join(c for c in e.entry_code if c.isalnum() or c in "-_")
-        for p in photos:
-            p.entry_id = e.id
-            # Move out of the upload-time "_unattached" folder into this entry's own folder.
-            new_key, new_thumb_key = attach_to_entry(p.storage_key, entry_ref), attach_to_entry(p.thumb_key, entry_ref)
-            move(p.storage_key, new_key)
-            move(p.thumb_key, new_thumb_key)
-            p.storage_key, p.thumb_key = new_key, new_thumb_key
-        # recordings of this draft now belong to the entry (the entry itself is never changed by a recording)
-        await s.execute(update(Recording).where(
-            Recording.company_id == user.company_id, Recording.so_user_id == user.id,
-            Recording.draft_id == body.client_entry_id, Recording.entry_id.is_(None)).values(entry_id=e.id))
-        s.add(EntryEvent(entry_id=e.id, company_id=user.company_id, kind="created", actor_id=user.id,
-                         detail={"entry_code": e.entry_code, "synced_after_s": round((received - body.submitted_at_device).total_seconds())}))
-        s.add(OutboxEvent(company_id=user.company_id, event_type="entry.created",
-                          payload={"entry_id": str(e.id), "entry_code": e.entry_code, "branch_id": str(user.branch_id)}))
+        await finish_entry(s, user, e, photos, body.client_entry_id, received, actor_id=user.id)
         await s.commit()
     except IntegrityError:
         await s.rollback()
@@ -290,6 +287,39 @@ async def create_entry(body: EntryIn, user: User = Depends(require_perm("entries
         raise
     notify_outbox()
     return _receipt(e, False)
+
+
+async def finish_entry(s: AsyncSession, so: User, e: SankalpEntry, photos: list[Photo], draft_id: str,
+                       received: datetime, *, actor_id: uuid.UUID, detail: dict | None = None) -> None:
+    """What goes with a new entry from the app: its photos and recordings, its history and the live update."""
+    await s.flush()
+    entry_ref = "".join(c for c in e.entry_code if c.isalnum() or c in "-_")
+    for p in photos:
+        p.entry_id = e.id
+        # Move out of the upload-time "_unattached" folder into this entry's own folder.
+        new_key, new_thumb_key = attach_to_entry(p.storage_key, entry_ref), attach_to_entry(p.thumb_key, entry_ref)
+        move(p.storage_key, new_key)
+        move(p.thumb_key, new_thumb_key)
+        p.storage_key, p.thumb_key = new_key, new_thumb_key
+    # recordings of this draft now belong to the entry (the entry itself is never changed by a recording)
+    await s.execute(update(Recording).where(
+        Recording.company_id == so.company_id, Recording.so_user_id == so.id,
+        Recording.draft_id == draft_id, Recording.entry_id.is_(None)).values(entry_id=e.id))
+    s.add(EntryEvent(entry_id=e.id, company_id=so.company_id, kind="created", actor_id=actor_id,
+                     detail={"entry_code": e.entry_code,
+                             "synced_after_s": round((received - e.submitted_at_device).total_seconds()), **(detail or {})}))
+    s.add(OutboxEvent(company_id=so.company_id, event_type="entry.created",
+                      payload={"entry_id": str(e.id), "entry_code": e.entry_code, "branch_id": str(so.branch_id)}))
+
+
+async def unused_photos(s: AsyncSession, so_id: uuid.UUID, ids: list[uuid.UUID]) -> list[Photo]:
+    """The SO's uploaded photos of a refused entry that are still free to attach."""
+    if not ids:
+        return []
+    rows = (await s.execute(select(Photo).where(
+        Photo.id.in_(ids), Photo.user_id == so_id, Photo.upload_status == "complete", Photo.entry_id.is_(None),
+        Photo.submission_id.is_(None)))).scalars().all()
+    return list(rows)
 
 
 # ---------------------------------------------------------------- reading
@@ -306,7 +336,7 @@ def entry_row(e: SankalpEntry, so: User | None, branch: Branch | None, region: R
         "region_name": region.name if region else None,
         "category": e.category, "category_label": rules.CATEGORIES.get(e.category, e.category),
         "cp_subtype_label": e.cp_subtype_label, "call_group": e.call_group,
-        "person_name": e.person_name, "phone": e.phone,
+        "person_name": e.person_name, "phone": e.phone, "is_repeat": e.repeat_of_id is not None,
         "submitted_at_device": e.submitted_at_device, "received_at_server": e.received_at_server,
         "entry_date": e.entry_date, "count_date": e.count_date, "device_time_suspect": e.device_time_suspect,
         "selection_status": e.selection_status, "status": e.status, "rag": effective_rag(e),
@@ -326,7 +356,7 @@ def entry_row(e: SankalpEntry, so: User | None, branch: Branch | None, region: R
 
 async def list_query(s: AsyncSession, user: User, *, q=None, branch_id=None, region_id=None, so_user_id=None,
                      category=None, call_group=None, status=None, rag=None, date_from=None, date_to=None, date_field="entry",
-                     customer_validated=None, sankalp_success=None, lead_outcome=None, has_action=None):
+                     customer_validated=None, sankalp_success=None, lead_outcome=None, has_action=None, repeat=None):
     """The scoped, filtered entry query shared by lists, exports and the map."""
     stmt = (select(SankalpEntry, User, Branch, Region)
             .join(User, User.id == SankalpEntry.so_user_id)
@@ -359,6 +389,8 @@ async def list_query(s: AsyncSession, user: User, *, q=None, branch_id=None, reg
             stmt = stmt.where(SankalpEntry.so_action.is_not(None))
         else:
             stmt = stmt.where(SankalpEntry.so_action.is_(None))
+    if repeat is not None:
+        stmt = stmt.where(SankalpEntry.repeat_of_id.is_not(None) if repeat else SankalpEntry.repeat_of_id.is_(None))
     if status:
         wanted = status.split("|")
         conds = [SankalpEntry.status.in_(wanted), SankalpEntry.selection_status.in_(wanted)]
@@ -382,7 +414,7 @@ async def list_entries(
     status: str | None = None, rag: str | None = None, date_from: str | None = None, date_to: str | None = None,
     date_field: Literal["entry", "count"] = "entry",
     customer_validated: bool | None = None, sankalp_success: bool | None = None,
-    lead_outcome: str | None = None, has_action: bool | None = None,
+    lead_outcome: str | None = None, has_action: bool | None = None, repeat: bool | None = None,
     page: int = Query(1, ge=1), page_size: int = Query(25, ge=1, le=200),
     user: User = Depends(require_perm("entries.read")), s: AsyncSession = Depends(get_session),
 ):
@@ -394,7 +426,7 @@ async def list_entries(
         s, user, q=q, branch_id=branch_id, region_id=region_id, so_user_id=so_user_id,
         category=category, call_group=call_group, status=status, rag=rag, date_from=df, date_to=dt,
         date_field=date_field, customer_validated=customer_validated, sankalp_success=sankalp_success,
-        lead_outcome=lead_outcome, has_action=has_action,
+        lead_outcome=lead_outcome, has_action=has_action, repeat=repeat,
     )
     total = (await s.execute(select(func.count()).select_from(stmt.subquery()))).scalar_one()
     rows = (await s.execute(stmt.order_by(SankalpEntry.submitted_at_device.desc())
@@ -484,6 +516,8 @@ async def get_entry(entry_id: uuid.UUID, user: User = Depends(require_perm("entr
         "category_review": e.category_review,
         "photos": [photo_dict(p) for p in photos],
         "history": await readable_history(s, events),
+        # the earlier entry with this mobile number (it may be outside the reader's own scope: only these facts show)
+        "repeat_of": await duplicates.describe(s, await s.get(SankalpEntry, e.repeat_of_id)) if e.repeat_of_id else None,
     }
     detail.update(await calling_detail(s, user, e))
     # the SO's Edit button: their own entry, until a caller is assigned

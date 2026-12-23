@@ -168,26 +168,6 @@ def test_each_entry_has_one_current_status(kw, shown):
     assert display_status(**args) == shown
 
 
-async def test_a_customer_who_is_already_a_lead_cannot_be_entered_again(client, tenant_a, clock):
-    from tests.conftest import entry_body
-    f = Flow(client, tenant_a)
-    e = await f.entry("so1", phone="9300000051")
-    await f.callers(clock.day, {"b1": "caller1"})
-    await f.run(clock.day)
-    await f.call("caller1", e["id"], R.CONNECTED, VISIT)
-    chk = await client.get("/api/v1/entries/check-phone", params={"phone": "93000 00051"}, headers=await f("so2"))
-    assert chk.json() == {"phone": "9300000051", "valid": True, "lead": None}  # validated, but no lead ID yet
-    r = await client.put(f"/api/v1/calls/entries/{e['id']}/lead-card", headers=await f("caller1"),
-                         json={"lead_id": "TCS-L-555001", "loan_requirement": 2_000_000})
-    assert r.status_code == 200, r.text
-    # any SO, any day: the phone is told while typing, and the server refuses the entry
-    lead = (await client.get("/api/v1/entries/check-phone", params={"phone": "+91 93000 00051"}, headers=await f("so2"))).json()["lead"]
-    assert lead["entry_code"] == e["entry_code"] and "already a lead (TCS lead ID TCS-L-555001)" in lead["message"]
-    r = await client.post("/api/v1/entries", headers=await f("so2"), json=entry_body(phone="9300000051"))
-    assert r.status_code == 409 and r.json()["detail"]["code"] == "already_a_lead"
-    assert (await client.post("/api/v1/entries", headers=await f("so2"), json=entry_body(phone="9300000052"))).status_code == 201
-
-
 async def test_bulk_entries_are_checked_like_the_phone_and_never_added_twice(client, tenant_a, clock):
     f = Flow(client, tenant_a)
     so1, mon = tenant_a["so1_code"], await f("monitor")

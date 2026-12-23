@@ -4,7 +4,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Image, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { type Applicant, ChecklistCard, type ChecklistLine } from '@/components/ChecklistCard'
 import { Banner, Button, Card, Chip, Field, Icon, Pill, RagBadge, Row, T } from '@/components/ui'
+import { RefusedCard } from '@/components/RefusedCard'
 import { api, serverUrl } from '@/lib/api'
+import { applyAccepted, type Refused } from '@/lib/refused'
 import { CameraDenied } from '@/lib/photos'
 import { getEntry, type LocalEntry, type LocalPhoto, type LocalRecording, photosOf, recordingsOfDraft } from '@/lib/db'
 import {
@@ -49,6 +51,16 @@ export default function EntryScreen() {
   }, [id])
 
   useEffect(() => { load() }, [load, sync.lastRunAt])
+  // an entry refused for its mobile number: why, and what the admin decided
+  const [refused, setRefused] = useState<Refused | null>(null)
+  const failedKey = local?.state === 'failed' ? local.idempotency_key : null
+  useEffect(() => {
+    if (!failedKey || !local) return
+    api<{ items: Refused[] }>('GET', '/entries/refused').then(async (r) => {
+      setRefused(r.items.find((x) => x.idempotency_key === failedKey) ?? null)
+      if (await applyAccepted(r.items, new Map([[failedKey, local.local_id]]))) await load()
+    }).catch(() => {})
+  }, [failedKey, sync.lastRunAt])  // eslint-disable-line react-hooks/exhaustive-deps
   // again on coming back to the screen, so an edit shows at once
   useFocusEffect(useCallback(() => {
     if (serverId) api<ServerDetail>('GET', `/entries/${serverId}`).then(setServer).catch(() => {})
@@ -242,7 +254,8 @@ export default function EntryScreen() {
       </Card>
 
       {/* Local sync statuses */}
-      {local?.state === 'failed' && (
+      {local?.state === 'failed' && refused && <RefusedCard refused={refused} onChange={setRefused} />}
+      {local?.state === 'failed' && !refused && (
         <Banner tone="error" icon="cloud-alert">
           The server refused this entry: {local.last_error}. Show it to your BM.
         </Banner>
@@ -252,7 +265,7 @@ export default function EntryScreen() {
           Saved on this phone. It is sent automatically when there is a connection{local.last_error ? ` (last try: ${local.last_error})` : ''}.
         </Banner>
       )}
-      {local && local.state !== 'accepted' && (
+      {local && local.state !== 'accepted' && !(local.state === 'failed' && refused) && (
         <Button title="Send now" icon="cloud-upload-outline" busy={sync.running} onPress={() => runSync(me.id, true).then(load)} />
       )}
 

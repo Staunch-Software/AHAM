@@ -2,6 +2,7 @@ import { router, useFocusEffect } from 'expo-router'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 import { Header } from '@/components/Header'
+import { ReadyCard } from '@/components/ReadyCard'
 import { Banner, Button, Card, Icon, Progress, RagBadge, Row, T } from '@/components/ui'
 import { type DayCount, localDayCounts } from '@/lib/db'
 import { useCached } from '@/lib/remote'
@@ -79,6 +80,8 @@ export default function Home() {
           )}
           {total >= target && <Banner tone="ok" icon="check-decagram">Target reached for today. Well done!</Banner>}
         </Card>
+
+        <ReadyCard />
 
         <Button title="New entry" icon="plus" variant="gold" onPress={() => router.push('/new')} testID="home-new" />
 

@@ -24,7 +24,10 @@ export interface Me {
 
 export interface Page<T> { items: T[]; total: number; page: number; page_size: number }
 
+export interface RepeatOf { id: string; entry_code: string; so_name: string; entry_date: string; status: string }
+
 export interface EntryRow {
+  is_repeat?: boolean
   id: string
   entry_code: string
   emp_code: string
@@ -130,6 +133,7 @@ export interface Tracker {
 }
 
 export interface EntryDetail extends EntryRow {
+  repeat_of?: RepeatOf | null
   purpose: string | null  // purpose of visit (app 1.6.0 on)
   description: string  // the meeting discussion
   keka_photo_time: string | null

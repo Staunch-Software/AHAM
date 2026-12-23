@@ -12,7 +12,7 @@ import type { Employee, Page } from '../../types'
 /** The people placed in the branches I can see (read-only; HR maintains the roster). In the HR & Admin portal this
  *  is the whole employee roster, so the Sankalp monitor can check who is who without uploading anything. */
 export default function Team() {
-  const { path, portal } = useAuth()
+  const { path, portal, can } = useAuth()
   const hr = portal === 'admin'
   const [q, setQ] = useState('')
   const [role, setRole] = useState('')
@@ -28,7 +28,7 @@ export default function Team() {
   return (
     <>
       <PageTitle subtitle={hr ? 'Everyone on the roster (FOS Spoke): Emp ID, designation, branch, spoke, joining and exit dates. Changed by the roster upload.'
-        : 'From the HR roster. Their entries are under Entries; their daily count under Daily compliance.'}>{hr ? 'Employee roster' : 'Team'}</PageTitle>
+        : 'From the HR roster. Click a Sales Officer to see their progress.'}>{hr ? 'Employee roster' : 'Team'}</PageTitle>
       <div className="mb-3 flex flex-wrap gap-2">
         <Input className="max-w-sm" placeholder="Search name or Emp ID" value={q} onChange={(e) => { setQ(e.target.value); setPage(1) }} />
         <Select aria-label="Role" className="w-auto" value={role} onChange={(e) => { setRole(e.target.value); setPage(1) }}>
@@ -48,7 +48,7 @@ export default function Team() {
                 {data.items.map((u) => (
                   <tr key={u.id}>
                     <Td><div className="flex items-center gap-3"><Avatar name={u.full_name} size="sm" /><div>
-                      <Link className="font-medium text-brand-800 hover:underline" to={`${path('entries')}?q=${encodeURIComponent(u.employee_code)}`}>{u.full_name}</Link>
+                      <Link className="font-medium text-brand-800 hover:underline" to={u.role === 'sales_officer' && can('compliance.read') ? path(`team/${u.id}`) : `${path('entries')}?q=${encodeURIComponent(u.employee_code)}`}>{u.full_name}</Link>
                       <div className="text-xs text-slate-500">{u.employee_code}</div></div></div></Td>
                     <Td>{label(u.role)}{u.designation && <div className="text-xs text-slate-500">{u.designation}</div>}</Td>
                     <Td>{nameOf(branches, u.branch_id)}</Td><Td>{u.spoke ?? '—'}</Td><Td>{u.joining_date ?? '—'}</Td><Td>{u.exit_date ?? '—'}</Td><Td><Badge value={u.status} /></Td>

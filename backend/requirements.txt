@@ -7,6 +7,8 @@ pydantic==2.14.4
 pydantic-settings==2.7.0
 email-validator==2.2.0
 PyJWT==2.15.1
+# ES256 token signing (app.security.jwt_keys); PyJWT does not install it by itself
+cryptography==51.0.1
 argon2-cffi==23.1.0
 python-json-logger==2.0.7
 pillow==12.3.0

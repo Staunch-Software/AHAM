@@ -1,6 +1,6 @@
 import {
-  BarChart3, Building2, ClipboardList, Download, FileText, FileUp, GanttChartSquare, Headphones, LayoutDashboard, LineChart, ListChecks,
-  type LucideIcon, MapPinned, PhoneCall, ScrollText, Settings as SettingsIcon, ShieldCheck, Sparkles, UserCog, Users,
+  BarChart3, Building2, ClipboardList, Copy, Download, FileText, FileUp, GanttChartSquare, Headphones, LayoutDashboard, LineChart, ListChecks,
+  type LucideIcon, MapPinned, Mic, PhoneCall, ScrollText, Settings as SettingsIcon, ShieldCheck, Sparkles, UserCog, Users,
 } from 'lucide-react'
 import { Database, Percent, SlidersHorizontal, TriangleAlert } from 'lucide-react'
 import type { PortalKey } from '../types'
@@ -28,6 +28,7 @@ export const PORTALS: Record<PortalKey, PortalDef> = {
           { to: 'actions', label: 'Open actions', icon: ClipboardList, perms: ['entries.read'] },
           { to: 'entries', label: 'Entries', icon: GanttChartSquare, perms: ['entries.read'] },
           { to: 'compliance', label: 'Daily compliance', icon: BarChart3, perms: ['compliance.read'] },
+          { to: 'voice-recordings', label: 'Voice recordings', icon: Mic, perms: ['compliance.read'] },
           { to: 'map', label: 'Field map', icon: MapPinned, perms: ['map.read'] },
         ],
       },
@@ -77,6 +78,7 @@ export const PORTALS: Record<PortalKey, PortalDef> = {
         title: 'Sankalp monitor', items: [
           { to: 'entries', label: 'Entries', icon: GanttChartSquare, perms: ['entries.read'] },
           { to: 'compliance', label: 'Daily compliance', icon: BarChart3, perms: ['compliance.read'] },
+          { to: 'voice-recordings', label: 'Voice recordings', icon: Mic, perms: ['compliance.read'] },
           { to: 'queues', label: 'Review queues', icon: ListChecks, perms: ['category.review'] },
           { to: 'takeoff', label: 'Takeoff export', icon: Download, perms: ['takeoff.export'] },
           { to: 'map', label: 'Field map', icon: MapPinned, perms: ['map.read'] },
@@ -101,6 +103,7 @@ export const PORTALS: Record<PortalKey, PortalDef> = {
         title: 'Administration', items: [
           { to: 'users', label: 'Users & roles', icon: UserCog, perms: ['users.manage'] },
           { to: 'organization', label: 'Organization', icon: Building2, perms: ['org.manage'] },
+          { to: 'repeat-requests', label: 'Repeat number requests', icon: Copy, perms: ['settings.manage'] },
           { to: 'settings', label: 'Settings', icon: SettingsIcon, perms: ['settings.manage', 'cp_subtypes.manage', 'reference.import'] },
           { to: 'audit', label: 'Audit log', icon: ScrollText, perms: ['audit.read'] },
         ],

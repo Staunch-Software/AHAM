@@ -22,5 +22,37 @@ export function micCheck(samples: LevelSample[]): MicState {
   return 'listening'
 }
 
+/**
+ * The watch over the whole recording, after the first check. 'muted': nothing but all-zero audio (a phone call holds
+ * the mic, or Microphone access was switched off). 'no_voice': no sound loud enough to be speech for a while (phone
+ * in a bag or too far, or nobody is talking). The thresholds are starting values, to be tuned on the officers' phones.
+ */
+export const VOICE_DB = -45
+export const MUTED_AFTER_MS = 3000
+export const NO_VOICE_AFTER_MS = 15000
+export const ALARM_EVERY_MS = 5000
+export type VoiceProblem = 'muted' | 'no_voice' | null
+export interface VoiceWatch { lastSoundAt: number; lastVoiceAt: number; problem: VoiceProblem; alarmedAt: number | null }
+export const newVoiceWatch = (): VoiceWatch => ({ lastSoundAt: 0, lastVoiceAt: 0, problem: null, alarmedAt: null })
+
+/** One level sample in; the new state, and whether the alarm sounds now (at once, then every 5 s while it lasts). */
+export function watchVoice(w: VoiceWatch, { at, db }: LevelSample): { watch: VoiceWatch; alarm: boolean } {
+  const lastSoundAt = db > SILENT_DB + 0.5 ? at : w.lastSoundAt
+  const lastVoiceAt = db > VOICE_DB ? at : w.lastVoiceAt
+  const problem: VoiceProblem = at - lastSoundAt >= MUTED_AFTER_MS ? 'muted' : at - lastVoiceAt >= NO_VOICE_AFTER_MS ? 'no_voice' : null
+  const alarm = !!problem && (w.alarmedAt === null || at - w.alarmedAt >= ALARM_EVERY_MS)
+  return { watch: { lastSoundAt, lastVoiceAt, problem, alarmedAt: problem ? (alarm ? at : w.alarmedAt) : null }, alarm }
+}
+
+/**
+ * How much of a whole recording was speech-loud, judged as soon as it stops, while the customer is still there.
+ * Shares of the level samples above VOICE_DB; starting values, to be tuned with real meetings.
+ */
+export type VoiceQuality = 'good' | 'low' | 'none'
+export const GOOD_SHARE = 0.2
+export const SOME_SHARE = 0.03
+export const qualityOf = (voiced: number, total: number): VoiceQuality | null =>
+  total === 0 ? null : voiced / total >= GOOD_SHARE ? 'good' : voiced / total >= SOME_SHARE ? 'low' : 'none'
+
 /** 0..1 for the level bar: -60 dB and below is empty, 0 dB is full. */
 export const levelOf = (db: number | undefined) => (typeof db === 'number' && isFinite(db) ? Math.min(1, Math.max(0, (db - QUIET_DB) / -QUIET_DB)) : 0)

@@ -125,11 +125,14 @@ async def dashboard(period: str = "today", date_from: date | None = None, date_t
 
 # ---------------------------------------------------------------- 4.5 daily compliance
 async def compliance_rows(s: AsyncSession, user: User, day: date, branch_id: uuid.UUID | None = None,
-                          region_id: uuid.UUID | None = None, q_text: str | None = None) -> dict:
+                          region_id: uuid.UUID | None = None, q_text: str | None = None,
+                          so_user_id: uuid.UUID | None = None) -> dict:
     cfg = await load_settings_on(s, user.company_id, day)  # the targets that applied on that day
     q = (select(User, Branch.name, Region.name).outerjoin(Branch, Branch.id == User.branch_id)
          .outerjoin(Region, Region.id == Branch.region_id)
          .where(await user_scope(s, user), User.role == "sales_officer").order_by(Branch.name, User.full_name))
+    if so_user_id:
+        q = q.where(User.id == so_user_id)
     if branch_id:
         q = q.where(User.branch_id == branch_id)
     if region_id:

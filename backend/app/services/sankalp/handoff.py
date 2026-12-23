@@ -181,9 +181,13 @@ async def edit_entry(s: AsyncSession, e: SankalpEntry, user: User, *, person_nam
     if errors:
         raise HTTPException(422, {"code": "validation_failed", "errors": errors})
     if phone != e.phone:
-        from app.api.v1.entries import converted_lead  # noqa: PLC0415 - shared with the create route
-        if lead := await converted_lead(s, e.company_id, phone, exclude_id=e.id):
-            raise HTTPException(409, lead)
+        from app.services import duplicates  # noqa: PLC0415 - it imports this package's views
+        await duplicates.lock_phone(s, e.company_id, phone)
+        found = await duplicates.check(s, await load_settings(s, e.company_id), e.company_id, phone, e.entry_date,
+                                       exclude_id=e.id)
+        if found and found["blocked"]:
+            raise HTTPException(409, found)
+        e.repeat_of_id = uuid.UUID(found["id"]) if found else None
 
     new = {"person_name": name, "phone": phone, "category": category, "cp_subtype": sub.label if sub else None,
            "purpose": purpose, "description": notes}

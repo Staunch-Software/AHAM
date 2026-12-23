@@ -27,6 +27,7 @@ const KEYS = [
   'sankalp_success',
   'lead_outcome',
   'has_action',
+  'repeat',
 ] as const
 
 export const entryParams = (p: URLSearchParams) => Object.fromEntries(KEYS.map((k) => [k, p.get(k) || undefined]).filter(([, v]) => v))
@@ -116,6 +117,10 @@ export function EntryFilters({ params, onChange, extra }: { params: URLSearchPar
         </Select>
         <label className="flex items-center gap-2 text-xs text-slate-500">From<Input type="date" className="!py-1.5 !text-sm" value={params.get('date_from') ?? ''} onChange={(e) => set('date_from', e.target.value)} /></label>
         <label className="flex items-center gap-2 text-xs text-slate-500">To<Input type="date" className="!py-1.5 !text-sm" value={params.get('date_to') ?? ''} onChange={(e) => set('date_to', e.target.value)} /></label>
+        <Select aria-label="Mobile number" className="!py-1.5 !text-sm" value={params.get('repeat') ?? ''} onChange={(e) => set('repeat', e.target.value)}>
+          <option value="">Any mobile number</option>
+          <option value="true">Repeated numbers only</option>
+        </Select>
         {extra}
       </div>
     </div>
@@ -125,6 +130,7 @@ export function EntryFilters({ params, onChange, extra }: { params: URLSearchPar
 /** The columns of an entries export: one fact per column, in plain words. */
 const ENTRY_EXPORT: [string, (r: EntryRow) => Cells[number]][] = [
   ['Entry ID', (r) => r.entry_code], ['Person met', (r) => r.person_name], ['Mobile number', (r) => r.phone],
+  ['Repeated number', (r) => (r.is_repeat ? 'Yes' : 'No')],
   ['Category', (r) => r.category_label], ['CP sub-type', (r) => r.cp_subtype_label], ['Sales Officer', (r) => r.so_name],
   ['Emp ID', (r) => r.so_employee_code], ['Branch', (r) => r.branch_name], ['Region', (r) => r.region_name],
   ['Entry date', (r) => r.entry_date], ['Entered at (phone time)', (r) => r.submitted_at_device], ['Current status', (r) => r.current_status],
@@ -157,7 +163,7 @@ export function EntryTable({ rows, link, exportName, exportAll }: {
                 {r.tcs_id && <span className="inline-flex items-center gap-0.5 text-sky-700"><IdCard size={11} aria-hidden="true" />{r.tcs_id}</span>}
               </div>
             </Td>
-            <Td><div className="font-medium text-slate-900">{r.person_name}</div><div className="tabular text-xs text-slate-500">Mobile: {r.phone}</div></Td>
+            <Td><div className="font-medium text-slate-900">{r.person_name}</div><div className="tabular text-xs text-slate-500">Mobile: {r.phone}</div>{r.is_repeat && <div className="text-[11px] font-semibold text-gold-700">Repeated number</div>}</Td>
             <Td>{r.category_label}{r.cp_subtype_label && <div className="text-xs text-slate-500">{r.cp_subtype_label}</div>}</Td>
             <Td><div>{r.so_name}</div><div className="text-xs text-slate-500">{r.so_employee_code} · {r.branch_name}</div></Td>
             <Td className="whitespace-nowrap">{made?.date}<div className="text-xs text-slate-500">{made?.time}{r.device_time_suspect && ' · check time'}</div></Td>

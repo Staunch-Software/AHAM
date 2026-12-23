@@ -3,7 +3,7 @@
     "name": "AHAM Sankalp",
     "slug": "aham-sankalp",
     "scheme": "ahamsankalp",
-    "version": "1.9.0",
+    "version": "1.12.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.aham.sankalp",
-      "versionCode": 11,
+      "versionCode": 14,
       "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#FFFFFF",
@@ -83,7 +83,7 @@
         "expo-audio",
         {
           "microphonePermission": "Records a customer conversation (with their consent) or your own notes, to fill the meeting form.",
-          "enableBackgroundRecording": false,
+          "enableBackgroundRecording": true,
           "enableBackgroundPlayback": false
         }
       ]
